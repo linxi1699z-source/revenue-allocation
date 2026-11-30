@@ -175,19 +175,21 @@ const CostPages=(()=>{
    const usageType=product==='免费额度'?usageTypes[0]:usageTypes[1];
    const billEnvironment=billEnvironments[(day+index+siteIndex)%3===0?0:1];
    const feeSource=sampleFeeSources[(day+index+siteIndex)%sampleFeeSources.length];
-   const tokenUsage=feeSource===modelFeeType;
-   return {site,timestamp,rawName,product,usageType,billEnvironment,feeSource,
-    tokens:tokenUsage?tokens:null,actual:tokenUsage?tokens-Math.round(tokens*0.065):null,
-    cents:Math.round(tokens*(0.00092+index*0.00031))};
+   const unitsPerCent=costAmountScale/100;
+   const amountUnits=Math.round(tokens*(0.00092+index*0.00031))*unitsPerCent;
+   const inputTokens=Math.round(tokens*0.7);
+   const inputUnits=Math.round(amountUnits*0.48/unitsPerCent)*unitsPerCent;
+   const breakdown=feeSource===modelFeeType
+    ?{inputTokens,outputTokens:tokens-inputTokens,inputUnits,outputUnits:amountUnits-inputUnits}
+    :{};
+   return {site,timestamp,rawName,product,usageType,billEnvironment,feeSource,amountUnits,...breakdown};
   }));
  });
  const search=$('#cost-search'),form=$('#cost-config-form'),dialog=$('#cost-config-dialog');
  const deleteDialog=$('#cost-delete-dialog'),ruleList=$('#cost-rule-list');
  const summaryBody=$('#cost-summary-body'),configBody=$('#cost-config-body');
  const textTooltip=$('#cost-text-tooltip');
- const tokenTip=$('#cost-token-tip');
  let tooltipSource=null;
- let tokenTipSource=null;
  const zoneSelect=$('#timezone');
  let grain='day',editingId=null,deletingId=null,statusTimer;
  const summary={page:1,size:10},configPage={page:1,size:10};
@@ -195,7 +197,7 @@ const CostPages=(()=>{
  function setRecentDateRange(){
   const end=FinanceModel.dateInZone(Date.now(),siteZone());
   const startDate=new Date(end+'T00:00:00Z');
-  startDate.setUTCDate(startDate.getUTCDate()-29);
+  startDate.setUTCDate(startDate.getUTCDate()-89);
   const start=startDate.toISOString().slice(0,10);
   search.elements.start.value=start;
   search.elements.end.value=end;
@@ -205,7 +207,6 @@ const CostPages=(()=>{
  const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
  const normalize=value=>value.trim().toLowerCase();
  const today=()=>FinanceModel.dateInZone(Date.now(),'Asia/Shanghai');
- const number=new Intl.NumberFormat('en-US');
  const dateFormats=new Map();
  function dateInZone(timestamp){
   const timezone=siteZone();
@@ -263,7 +264,9 @@ const CostPages=(()=>{
    const model=record.model??matchModel(record.rawName,date,configs);
    const amountUnits=record.amountUnits??record.cents*(costAmountScale/100);
    const feeSource=record.feeSource??(model===otherRule.name?null:modelFeeType);
-   return {...record,model,date,feeSource,amountUnits,usdUnits:usdAmount(amountUnits,currency,date)};
+   const {inputTokens,outputTokens}=record;
+   const tokenTotal=inputTokens!=null&&outputTokens!=null?inputTokens+outputTokens:record.tokens??record.actual??null;
+   return {...record,model,date,feeSource,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
   });
  }
  function syncModels(rows){
@@ -275,16 +278,34 @@ const CostPages=(()=>{
   if(!names.includes(filters.model))filters.model='';
  }
  function addMetrics(target,source){
-  if(source.tokens!=null)target.tokens=(target.tokens??0)+source.tokens;
-  if(source.actual!=null)target.actual=(target.actual??0)+source.actual;
+  if(source.tokenTotal!=null){
+   target.tokenTotal=(target.tokenTotal??0)+source.tokenTotal;
+   if(source.inputTokens!=null&&source.outputTokens!=null){
+    target.inputTokens=(target.inputTokens??0)+source.inputTokens;
+    target.outputTokens=(target.outputTokens??0)+source.outputTokens;
+   }else if(source.tokenTotal>0){
+    target.tokenSplitMissing=true;
+   }
+  }else if(source.feeSource===modelFeeType){
+   target.tokenSplitMissing=true;
+  }
   target.amountUnits+=source.amountUnits;
   target.usdUnits+=source.usdUnits;
   if(source.feeSource===modelFeeType){
    target.tokenUnits=(target.tokenUnits??0)+source.amountUnits;
    target.tokenUsdUnits=(target.tokenUsdUnits??0)+source.usdUnits;
+   if(source.inputUnits!=null&&source.outputUnits!=null){
+    target.inputUnits=(target.inputUnits??0)+source.inputUnits;
+    target.outputUnits=(target.outputUnits??0)+source.outputUnits;
+   }else if(source.amountUnits!==0){
+    target.feeSplitMissing=true;
+   }
   }
-  if(source.feeSource===webSearchSource||source.feeSource===retrievalSource){
-   target.queryStorageUnits=(target.queryStorageUnits??0)+source.amountUnits;
+  if(source.feeSource===webSearchSource){
+   target.webSearchUnits=(target.webSearchUnits??0)+source.amountUnits;
+  }
+  if(source.feeSource===retrievalSource){
+   target.retrievalUnits=(target.retrievalUnits??0)+source.amountUnits;
   }
  }
  function sum(target,source){
@@ -294,7 +315,15 @@ const CostPages=(()=>{
   target.billEnvironments.add(source.billEnvironment);
   target.feeSources.add(source.feeSource);
  }
- const metrics=()=>({tokens:null,actual:null,amountUnits:0,usdUnits:0,tokenUnits:null,tokenUsdUnits:null,queryStorageUnits:null});
+ const metrics=()=>({
+  tokenTotal:null,inputTokens:null,outputTokens:null,tokenSplitMissing:false,
+  inputUnits:null,outputUnits:null,feeSplitMissing:false,tokenUnits:null,tokenUsdUnits:null,
+  amountUnits:0,usdUnits:0,webSearchUnits:null,retrievalUnits:null
+ });
+ const tokenBreakdown=total=>total.tokenSplitMissing?[null,null]:[total.inputTokens,total.outputTokens];
+ const tokenFeeBreakdown=total=>total.feeSplitMissing?[null,null]:[total.inputUnits,total.outputUnits];
+ const tokenCountFormat=new Intl.NumberFormat('en-US');
+ const modelTokenHeaders=['Input Token','Output Token','Token总数','Input Token费用','Output Token 费用','Token 总费用','Token 总费用(USD)'];
  const totals=()=>({...metrics(),products:new Set(),usageTypes:new Set(),billEnvironments:new Set(),feeSources:new Set()});
  const dimensionValues=({products:matchedProducts,usageTypes:matchedTypes})=>[
   products.filter(product=>matchedProducts.has(product)),
@@ -304,6 +333,12 @@ const CostPages=(()=>{
  const listedBillEnvironments=group=>billEnvironments.filter(value=>group.billEnvironments.has(value));
  const modelEntries=group=>[...group.models].sort(([a],[b])=>a.localeCompare(b,'zh-CN'));
  const periodFor=(date,dimension)=>dimension==='month'?date.slice(0,7):date;
+ function previousPeriod(period,dimension){
+  const date=new Date((dimension==='month'?period+'-01':period)+'T00:00:00Z');
+  if(dimension==='month')date.setUTCMonth(date.getUTCMonth()-1);
+  else date.setUTCDate(date.getUTCDate()-1);
+  return periodFor(date.toISOString().slice(0,10),dimension);
+ }
  function matchingRows(rows,selection){
   return rows.filter(row=>
    (!selection.model||row.model===selection.model)&&
@@ -327,16 +362,17 @@ const CostPages=(()=>{
   }
   return [...groups.values()].sort((a,b)=>b.date.localeCompare(a.date));
  }
- function exportDetailsFor(rows,dimension){
-  const details=new Map();
+ function exportGroupsFor(rows,dimension,byModel=false){
+  const groups=new Map();
   for(const row of rows){
    const date=periodFor(row.date,dimension);
-   const {model,product,usageType,billEnvironment='',feeSource}=row;
+   const {product,usageType,billEnvironment='',feeSource}=row;
+   const model=byModel?row.model:'';
    const key=JSON.stringify([date,model,product,usageType,billEnvironment,feeSource]);
-   if(!details.has(key))details.set(key,{date,model,product,usageType,billEnvironment,feeSource,...metrics()});
-   addMetrics(details.get(key),row);
+   if(!groups.has(key))groups.set(key,{date,model,product,usageType,billEnvironment,feeSource,...metrics()});
+   addMetrics(groups.get(key),row);
   }
-  return [...details.values()].sort((a,b)=>
+  return [...groups.values()].sort((a,b)=>
    b.date.localeCompare(a.date)||a.model.localeCompare(b.model,'zh-CN')||
    products.indexOf(a.product)-products.indexOf(b.product)||
    usageTypes.indexOf(a.usageType)-usageTypes.indexOf(b.usageType)||
@@ -347,16 +383,34 @@ const CostPages=(()=>{
  function renderSummary(rows=mappedRecords()){
   hideTextTooltip();
   const groups=groupsFor(matchingRows(rows,filters),grain);
+  const usdByPeriod=new Map();
+  for(const row of matchingRows(rows,{...filters,start:'',end:''})){
+   const period=periodFor(row.date,grain);
+   usdByPeriod.set(period,(usdByPeriod.get(period)??0)+row.usdUnits);
+  }
   const currency=sites[state.site].currency;
   const moneyOptions={style:'currency',currencyDisplay:'narrowSymbol',minimumFractionDigits:2,maximumFractionDigits:8};
   const money=new Intl.NumberFormat('en-US',{...moneyOptions,currency});
   const usd=new Intl.NumberFormat('en-US',{...moneyOptions,currency:'USD'});
-  const count=value=>value==null?'—':number.format(value);
+  const filteredUsd=groups.reduce((total,group)=>total+group.usdUnits,0);
+  const totalUsdText=usd.format(filteredUsd/costAmountScale);
+  const totalOutput=$('#cost-filtered-total-usd');
+  if(totalOutput.value!==totalUsdText)totalOutput.value=totalUsdText;
+  const countCell=value=>`<td class="money">${value==null?'—':tokenCountFormat.format(value)}</td>`;
   const moneyCell=(value,formatter=money)=>`<td class="money">${value==null?'—':formatter.format(value/costAmountScale)}</td>`;
-  const tokenCells=({tokens,actual})=>`<td class="money">${count(tokens)}</td><td class="money">${count(actual)}</td>`;
-  const summaryCells=group=>tokenCells(group)+moneyCell(group.queryStorageUnits)+moneyCell(group.tokenUnits)+
-   moneyCell(group.amountUnits)+moneyCell(group.usdUnits,usd);
-  const detailCells=total=>tokenCells(total)+moneyCell(total.tokenUnits)+moneyCell(total.tokenUsdUnits,usd);
+  const changeCell=group=>{
+   const prior=usdByPeriod.get(previousPeriod(group.date,grain));
+   if(prior==null||prior===0)return '<td class="money">--</td>';
+   const change=(group.usdUnits-prior)/prior*100;
+   const percent=(change===0?0:Math.abs(change)).toFixed(2);
+   const direction=change>0?'<span class="cost-change-up" role="img" aria-label="增长">▲</span>':
+    change<0?'<span class="cost-change-down" role="img" aria-label="下降">▼</span>':'';
+   return `<td class="money">${change<0?'-':''}${percent}%${direction}</td>`;
+  };
+  const summaryCells=group=>countCell(group.tokenTotal)+moneyCell(group.tokenUnits)+moneyCell(group.webSearchUnits)+moneyCell(group.retrievalUnits)+
+   moneyCell(group.amountUnits)+moneyCell(group.usdUnits,usd)+changeCell(group);
+  const detailCells=total=>[...tokenBreakdown(total),total.tokenTotal].map(countCell).join('')+
+   tokenFeeBreakdown(total).map(value=>moneyCell(value)).join('')+moneyCell(total.tokenUnits)+moneyCell(total.tokenUsdUnits,usd);
   const dimensions=group=>{
    const [names,types]=dimensionValues(group);
    const environments=listedBillEnvironments(group);
@@ -368,16 +422,16 @@ const CostPages=(()=>{
   renderPagination('cost-summary-pages',groups.length,summary,'page','size',()=>renderSummary());
   summaryBody.innerHTML=groups.slice((summary.page-1)*summary.size,summary.page*summary.size).map(group=>{
    const open=expanded.has(group.date),rowId='cost-models-'+group.date;
-   const models=modelEntries(group).filter(([,total])=>total.tokens!==0||total.actual!==0);
+   const models=modelEntries(group).filter(([,total])=>(total.tokenTotal??0)>0);
    const toggle=models.length?`<button type="button" class="cost-expand" data-cost-expand="${group.date}" aria-expanded="${open}" aria-controls="${rowId}" aria-label="${open?'收起':'展开'} ${group.date} 的模型明细">${open?'−':'+'}</button>`:'';
    const summaryRow=`<tr class="cost-summary-row"><td class="cost-expand-cell">${toggle}</td><th scope="row">${group.date}</th>${dimensions(group)}${summaryCells(group)}</tr>`;
    if(!models.length)return summaryRow;
    return `${summaryRow}
-   <tr id="${rowId}" class="cost-expanded-row" ${open?'':'hidden'}><td colspan="12"><table class="cost-model-table" aria-label="${group.date} 模型费用明细">
-    <thead><tr><th scope="col">模型名称</th><th scope="col" class="money">消耗 Token</th><th scope="col" class="money">实际消耗 Token</th><th scope="col" class="money">Token费用</th><th scope="col" class="money">Token费用(USD)</th></tr></thead>
+   <tr id="${rowId}" class="cost-expanded-row" ${open?'':'hidden'}><td colspan="13"><table class="cost-model-table" aria-label="${group.date} 模型费用明细">
+    <thead><tr><th scope="col">模型名称</th>${modelTokenHeaders.map(heading=>`<th scope="col" class="money">${heading}</th>`).join('')}</tr></thead>
     <tbody>${models.map(([name,total])=>`<tr><th scope="row">${escape(name)}</th>${detailCells(total)}</tr>`).join('')}</tbody>
    </table></td></tr>`;
-  }).join('')||'<tr><td colspan="12" class="cost-empty">暂无符合条件的成本数据</td></tr>';
+  }).join('')||'<tr><td colspan="13" class="cost-empty">暂无符合条件的成本数据</td></tr>';
  }
  function hideTextTooltip(){
   if(!tooltipSource)return;
@@ -403,24 +457,6 @@ const CostPages=(()=>{
   popover.style.setProperty('--cost-tip-arrow',Math.max(12,Math.min(center-left,tip.width-12))+'px');
   popover.classList.toggle('below',!above);
  }
- function hideTokenTip(){
-  if(tokenTip.matches(':popover-open'))tokenTip.hidePopover();
- }
- tokenTip.addEventListener('beforetoggle',event=>{
-  if(event.newState!=='closed'||!tokenTipSource)return;
-  tokenTipSource.setAttribute('aria-expanded','false');
-  tokenTipSource=null;
- });
- for(const button of document.querySelectorAll('[data-cost-token-help]'))button.onclick=event=>{
-  event.preventDefault();
-  const alreadyOpen=tokenTipSource===button;
-  hideTokenTip();
-  if(alreadyOpen)return;
-  tokenTipSource=button;
-  button.setAttribute('aria-expanded','true');
-  tokenTip.showPopover({source:button});
-  positionCostTip(tokenTip,button);
- };
  for(const eventName of ['pointerover','focusin'])summaryBody.addEventListener(eventName,event=>{
   const source=event.target.closest('.cost-ellipsis-text');
   if(source)showTextTooltip(source);
@@ -431,8 +467,6 @@ const CostPages=(()=>{
  document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTextTooltip();});
  window.addEventListener('scroll',hideTextTooltip,true);
  window.addEventListener('resize',hideTextTooltip);
- window.addEventListener('scroll',hideTokenTip,true);
- window.addEventListener('resize',hideTokenTip);
  function resetSummary(){
   summary.page=1;
   expanded.clear();
@@ -557,22 +591,23 @@ const CostPages=(()=>{
    await new Promise(resolve=>setTimeout(resolve,900));
    const matched=matchingRows(rows,selection);
    if(!matched.length)throw Error('所选范围内暂无可导出的成本数据');
-   const dimensions=['产品名称','使用类型','环境','费用来源'];
-   const tokenHeadings=['消耗 Token','实际消耗 Token'];
-   const counts=({tokens,actual})=>[tokens??'',actual??''];
+   const dimensions=['产品名称','使用类型','环境'];
    const amount=units=>units==null?'':units/costAmountScale;
-   const summaries=groupsFor(matched,dimension).map(group=>[
-    group.date,...dimensionValues(group).map(items=>items.join(', ')),listedBillEnvironments(group).join(', '),
-    listedFeeSources(group).join(', '),...counts(group),
-    amount(group.queryStorageUnits),amount(group.tokenUnits),amount(group.amountUnits),amount(group.usdUnits)
-   ]);
-   const details=exportDetailsFor(matched,dimension).map(detail=>[
-    detail.date,detail.model,detail.product,detail.usageType,detail.billEnvironment,detail.feeSource??'',
-    ...counts(detail),amount(detail.tokenUnits),amount(detail.tokenUsdUnits)
+   const summaries=exportGroupsFor(matched,dimension).map(group=>{
+    const {date,product,usageType,billEnvironment,feeSource,amountUnits,usdUnits,tokenUnits,webSearchUnits,retrievalUnits}=group;
+    return [date,product,usageType,billEnvironment,feeSource??'',group.tokenTotal??'',
+     amount(tokenUnits),amount(webSearchUnits),amount(retrievalUnits),amount(amountUnits),amount(usdUnits)];
+   });
+   const modelRows=matched.filter(row=>row.feeSource===modelFeeType);
+   const details=exportGroupsFor(modelRows,dimension,true).map(detail=>[
+    detail.date,detail.model,detail.product,detail.usageType,detail.billEnvironment,
+    ...[...tokenBreakdown(detail),detail.tokenTotal].map(value=>value??''),
+    ...tokenFeeBreakdown(detail).map(amount),
+    amount(detail.tokenUnits),amount(detail.tokenUsdUnits)
    ]);
    job.blob=costExportWorkbook([
-    {name:'汇总数据',rows:[['统计时间',...dimensions,...tokenHeadings,'查询/存储费用','Token费用','费用总金额','费用总金额(USD)'],...summaries]},
-    {name:'明细数据',rows:[['统计时间','模型名称',...dimensions,...tokenHeadings,'Token费用','Token费用(USD)'],...details]}
+    {name:'汇总数据',rows:[['统计时间',...dimensions,'费用来源','Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额','费用总金额(USD)'],...summaries]},
+    {name:'模型Token费用',rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
    ],currency);
    await saveExportJob(job,exportDatabase);
    if(location.hash==='#cost-details'&&state.site===site)showExportToast('成本报表已生成，可在导出记录中下载');
@@ -902,7 +937,6 @@ const CostPages=(()=>{
  return {
   route(details,config){
    hideTextTooltip();
-   hideTokenTip();
    $('#cost-details-view').hidden=!details;
    $('#cost-config-view').hidden=!config;
    zoneSelect.value=details?siteZone():state.timezone;
@@ -980,12 +1014,12 @@ function costExportWorkbook(sheets,currency){
  </styleSheet>`;
  const worksheet=({rows})=>{
   const headings=rows[0];
-  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'使用类型':24,'费用来源':74,'实际消耗 Token':23}[heading]??20));
+  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'使用类型':24,'费用来源':74}[heading]??20));
   const rowXml=rows.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{
    const reference=String.fromCharCode(65+j)+(i+1);
    if(typeof value==='number'){
     const heading=headings[j];
-    const style=heading.endsWith('(USD)')?4:['查询/存储费用','Token费用','费用总金额'].includes(heading)?3:2;
+    const style=heading.endsWith('(USD)')?4:(heading.endsWith('费用')||heading==='费用总金额')?3:2;
     return `<c r="${reference}" s="${style}"><v>${value}</v></c>`;
    }
    const safeText=escapeHtml(String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,''));
