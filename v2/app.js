@@ -113,16 +113,18 @@ const CostPages=(()=>{
  const products=['RingConn Partner+ (Monthly)','RingConn Partner+(Monthly)','RingConn Partner+ (Annual)','RingConn Partner+(Annual)','免费额度'];
  const usageTypes=['免费使用','付费使用'];
  const billEnvironments=['测试','生产'];
- const webSearchSource='Web Search查询/数据处理';
- const retrievalSource='知识库相关数据检索';
- const feeSources=[modelFeeType,webSearchSource,retrievalSource];
- const sampleFeeSources=[modelFeeType,modelFeeType,modelFeeType,webSearchSource,retrievalSource,retrievalSource];
+ const modelTokenCost='Token 费用';
+ const modelTokenSheet='模型Token费用';
+ const webSearchSource='Web Search费用';
+ const retrievalSource='知识库检索费用';
+ const feeSources=[modelTokenCost,webSearchSource,retrievalSource];
+ const sampleFeeSources=[modelTokenCost,modelTokenCost,modelTokenCost,webSearchSource,retrievalSource,retrievalSource];
  const costAmountScale=100000000;
  initMultiSelect('cost-products','产品名称',products,'product');
  initMultiSelect('cost-usage-types','使用类型',usageTypes,'usageType');
  initMultiSelect('cost-bill-environments','环境',billEnvironments,'billEnvironment');
- const allFeeSources='全部来源';
- initMultiSelect('cost-fee-sources','费用来源',[allFeeSources,...feeSources],'feeSource');
+ const allFeeSources='全部类型';
+ initMultiSelect('cost-fee-sources','费用类型',[allFeeSources,...feeSources],'feeSource');
  const feeSourceInputs=[...$('#cost-fee-sources').querySelectorAll('input')];
  const [allFeeSourcesInput,...specificFeeSourceInputs]=feeSourceInputs;
  allFeeSourcesInput.defaultChecked=true;
@@ -179,7 +181,7 @@ const CostPages=(()=>{
    const amountUnits=Math.round(tokens*(0.00092+index*0.00031))*unitsPerCent;
    const inputTokens=Math.round(tokens*0.7);
    const inputUnits=Math.round(amountUnits*0.48/unitsPerCent)*unitsPerCent;
-   const breakdown=feeSource===modelFeeType
+   const breakdown=feeSource===modelTokenCost
     ?{inputTokens,outputTokens:tokens-inputTokens,inputUnits,outputUnits:amountUnits-inputUnits}
     :{};
    return {site,timestamp,rawName,product,usageType,billEnvironment,feeSource,amountUnits,...breakdown};
@@ -263,7 +265,7 @@ const CostPages=(()=>{
    const date=dateInZone(record.timestamp);
    const model=record.model??matchModel(record.rawName,date,configs);
    const amountUnits=record.amountUnits??record.cents*(costAmountScale/100);
-   const feeSource=record.feeSource??(model===otherRule.name?null:modelFeeType);
+   const feeSource=record.feeSource??(model===otherRule.name?null:modelTokenCost);
    const {inputTokens,outputTokens}=record;
    const tokenTotal=inputTokens!=null&&outputTokens!=null?inputTokens+outputTokens:record.tokens??record.actual??null;
    return {...record,model,date,feeSource,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
@@ -286,12 +288,12 @@ const CostPages=(()=>{
    }else if(source.tokenTotal>0){
     target.tokenSplitMissing=true;
    }
-  }else if(source.feeSource===modelFeeType){
+  }else if(source.feeSource===modelTokenCost){
    target.tokenSplitMissing=true;
   }
   target.amountUnits+=source.amountUnits;
   target.usdUnits+=source.usdUnits;
-  if(source.feeSource===modelFeeType){
+  if(source.feeSource===modelTokenCost){
    target.tokenUnits=(target.tokenUnits??0)+source.amountUnits;
    target.tokenUsdUnits=(target.tokenUsdUnits??0)+source.usdUnits;
    if(source.inputUnits!=null&&source.outputUnits!=null){
@@ -561,7 +563,7 @@ const CostPages=(()=>{
   exportForm.elements.monthStart.value=filters.start.slice(0,7);
   exportForm.elements.monthEnd.value=filters.end.slice(0,7);
   const zone=siteZone()==='UTC'?'UTC/GMT':siteZone();
-  $('#cost-export-scope').textContent=`按当前站点（${state.site}）、时区（${zone}）和已应用的筛选条件导出全部分页。生成后可在「导出记录」下载 Excel。`;
+  $('#cost-export-scope').textContent=`按当前站点（${state.site}）、时区（${zone}）和筛选条件导出全部分页。「汇总数据」按费用类型拆行，「${modelTokenSheet}」只包含费用类型为「${modelTokenCost}」的模型明细。生成后可在「导出记录」下载 Excel。`;
   syncExportRange();
   exportDialog.showModal();
  };
@@ -598,7 +600,7 @@ const CostPages=(()=>{
     return [date,product,usageType,billEnvironment,feeSource??'',group.tokenTotal??'',
      amount(tokenUnits),amount(webSearchUnits),amount(retrievalUnits),amount(amountUnits),amount(usdUnits)];
    });
-   const modelRows=matched.filter(row=>row.feeSource===modelFeeType);
+   const modelRows=matched.filter(row=>row.feeSource===modelTokenCost);
    const details=exportGroupsFor(modelRows,dimension,true).map(detail=>[
     detail.date,detail.model,detail.product,detail.usageType,detail.billEnvironment,
     ...[...tokenBreakdown(detail),detail.tokenTotal].map(value=>value??''),
@@ -606,8 +608,8 @@ const CostPages=(()=>{
     amount(detail.tokenUnits),amount(detail.tokenUsdUnits)
    ]);
    job.blob=costExportWorkbook([
-    {name:'汇总数据',rows:[['统计时间',...dimensions,'费用来源','Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额','费用总金额(USD)'],...summaries]},
-    {name:'模型Token费用',rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
+    {name:'汇总数据',rows:[['统计时间',...dimensions,'费用类型','Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额','费用总金额(USD)'],...summaries]},
+    {name:modelTokenSheet,rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
    ],currency);
    await saveExportJob(job,exportDatabase);
    if(location.hash==='#cost-details'&&state.site===site)showExportToast('成本报表已生成，可在导出记录中下载');
@@ -1014,7 +1016,7 @@ function costExportWorkbook(sheets,currency){
  </styleSheet>`;
  const worksheet=({rows})=>{
   const headings=rows[0];
-  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'使用类型':24,'费用来源':74}[heading]??20));
+  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'使用类型':24,'费用类型':74}[heading]??20));
   const rowXml=rows.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{
    const reference=String.fromCharCode(65+j)+(i+1);
    if(typeof value==='number'){
