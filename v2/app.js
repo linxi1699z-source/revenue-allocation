@@ -28,9 +28,8 @@ $('#timezone').onchange=e=>{
  document.body.classList.add('timezone-updated');
  timezoneFeedbackTimer=setTimeout(()=>{document.body.classList.remove('timezone-updated');notice.hidden=true;},3200);
 };
-$('#data-site').onchange=e=>{
- if(state.site===e.target.value)return;
- state.site=e.target.value;
+function applyDataSite(site){
+ state.site=site;
  sessionStorage.setItem('revenue-prototype-v2-site',state.site);
  state.page=state.detailPage=1;
  $('#export-history').hidden=true;
@@ -39,6 +38,36 @@ $('#data-site').onchange=e=>{
  if(location.hash==='#cost-details')CostPages.changeSite();
  $('#search-form').requestSubmit();
  if(location.hash.startsWith('#detail/'))location.hash='income';
+}
+const siteSelect=$('#data-site');
+const siteOverlay=$('#site-switch-overlay');
+const siteNotice=$('#site-switch-notice');
+const mainContent=$('main');
+let siteSwitchInProgress=false,siteNoticeTimer;
+function setSiteSwitchLoading(loading,site=''){
+ siteSwitchInProgress=loading;
+ siteSelect.disabled=loading;
+ mainContent.classList.toggle('site-switching',loading);
+ mainContent.setAttribute('aria-busy',String(loading));
+ siteOverlay.classList.toggle('show',loading);
+ $('#site-switch-text').textContent=loading?`正在切换至${site}…`:'';
+}
+siteSelect.onchange=event=>{
+ const site=event.target.value;
+ if(siteSwitchInProgress||site===state.site)return;
+ clearTimeout(siteNoticeTimer);
+ siteNotice.hidden=true;
+ setSiteSwitchLoading(true,site);
+ setTimeout(()=>{
+  try{
+   applyDataSite(site);
+  }finally{
+   setSiteSwitchLoading(false);
+  }
+  siteNotice.textContent=`站点已切换到${site}`;
+  siteNotice.hidden=false;
+  siteNoticeTimer=setTimeout(()=>{siteNotice.hidden=true;},2400);
+ },520);
 };
 function closeMultiSelects(){
  document.querySelectorAll('.multi-select.open').forEach(box=>{
@@ -111,7 +140,8 @@ const CostPages=(()=>{
  );
  const siteZone=()=>sites[state.site].timezone;
  const products=['RingConn Partner+ (Monthly)','RingConn Partner+(Monthly)','RingConn Partner+ (Annual)','RingConn Partner+(Annual)','免费额度'];
- const usageTypes=['免费使用','付费使用'];
+ const packageSources=['免费','付费','赠送'];
+ const legacyPackageSources={'免费使用':'免费','免费试用':'免费','付费使用':'付费'};
  const billEnvironments=['测试','生产'];
  const modelTokenCost='Token 费用';
  const modelTokenSheet='模型Token费用';
@@ -121,7 +151,7 @@ const CostPages=(()=>{
  const sampleFeeSources=[modelTokenCost,modelTokenCost,modelTokenCost,webSearchSource,retrievalSource,retrievalSource];
  const costAmountScale=100000000;
  initMultiSelect('cost-products','产品名称',products,'product');
- initMultiSelect('cost-usage-types','使用类型',usageTypes,'usageType');
+ initMultiSelect('cost-package-sources','套餐来源',packageSources,'packageSource');
  initMultiSelect('cost-bill-environments','环境',billEnvironments,'billEnvironment');
  const allFeeSources='全部类型';
  initMultiSelect('cost-fee-sources','费用类型',[allFeeSources,...feeSources],'feeSource');
@@ -164,7 +194,7 @@ const CostPages=(()=>{
  const importedKey='revenue-prototype-v2-cost-bills';
  const savedImports=JSON.parse(localStorage.getItem(importedKey)||'[]');
  let imports=Array.isArray(savedImports)?{bills:savedImports,awsUsage:[]}:savedImports;
- const records=['中国大陆','美区'].flatMap((site,siteIndex)=>{
+ const demoBills=['中国大陆','美区'].flatMap((site,siteIndex)=>{
   const models=seed.filter(config=>config.sites.includes(site));
   const days=[...Array.from({length:18},(_,i)=>Date.UTC(2026,10,24-i, i%2?3:17)),
    ...Array.from({length:11},(_,i)=>Date.UTC(2026,9-i,20,16))];
@@ -174,7 +204,7 @@ const CostPages=(()=>{
    const rawName=site==='中国大陆'?alias+'-2026':'us.'+(index<3?'anthropic.':'amazon.')+alias+'-v1:0';
    const tokens=187350+(day*27839+index*42137+siteIndex*60259)%765000;
    const product=products[(day+index+siteIndex)%products.length];
-   const usageType=product==='免费额度'?usageTypes[0]:usageTypes[1];
+   const packageSource=product==='免费额度'?'免费':(day+index+siteIndex)%4===0?'赠送':'付费';
    const billEnvironment=billEnvironments[(day+index+siteIndex)%3===0?0:1];
    const feeSource=sampleFeeSources[(day+index+siteIndex)%sampleFeeSources.length];
    const unitsPerCent=costAmountScale/100;
@@ -184,9 +214,10 @@ const CostPages=(()=>{
    const breakdown=feeSource===modelTokenCost
     ?{inputTokens,outputTokens:tokens-inputTokens,inputUnits,outputUnits:amountUnits-inputUnits}
     :{};
-   return {site,timestamp,rawName,product,usageType,billEnvironment,feeSource,amountUnits,...breakdown};
+   return {site,timestamp,rawName,product,packageSource,billEnvironment,feeSource,amountUnits,...breakdown};
   }));
  });
+ const records=[...demoBills,...demoBills.filter(bill=>bill.site==='美区').map(bill=>({...bill,site:'英区'}))];
  const search=$('#cost-search'),form=$('#cost-config-form'),dialog=$('#cost-config-dialog');
  const deleteDialog=$('#cost-delete-dialog'),ruleList=$('#cost-rule-list');
  const summaryBody=$('#cost-summary-body'),configBody=$('#cost-config-body');
@@ -205,7 +236,7 @@ const CostPages=(()=>{
   search.elements.end.value=end;
   return {start,end};
  }
- let filters={model:'',...setRecentDateRange(),products:[],usageTypes:[],billEnvironments:[],feeSources:[]};
+ let filters={model:'',...setRecentDateRange(),products:[],packageSources:[],billEnvironments:[],feeSources:[]};
  const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
  const normalize=value=>value.trim().toLowerCase();
  const today=()=>FinanceModel.dateInZone(Date.now(),'Asia/Shanghai');
@@ -266,9 +297,10 @@ const CostPages=(()=>{
    const model=record.model??matchModel(record.rawName,date,configs);
    const amountUnits=record.amountUnits??record.cents*(costAmountScale/100);
    const feeSource=record.feeSource??(model===otherRule.name?null:modelTokenCost);
+   const packageSource=record.packageSource??legacyPackageSources[record.usageType]??'';
    const {inputTokens,outputTokens}=record;
    const tokenTotal=inputTokens!=null&&outputTokens!=null?inputTokens+outputTokens:record.tokens??record.actual??null;
-   return {...record,model,date,feeSource,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
+   return {...record,model,date,feeSource,packageSource,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
   });
  }
  function syncModels(rows){
@@ -313,7 +345,7 @@ const CostPages=(()=>{
  function sum(target,source){
   addMetrics(target,source);
   target.products.add(source.product);
-  target.usageTypes.add(source.usageType);
+  target.packageSources.add(source.packageSource);
   target.billEnvironments.add(source.billEnvironment);
   target.feeSources.add(source.feeSource);
  }
@@ -326,10 +358,10 @@ const CostPages=(()=>{
  const tokenFeeBreakdown=total=>total.feeSplitMissing?[null,null]:[total.inputUnits,total.outputUnits];
  const tokenCountFormat=new Intl.NumberFormat('en-US');
  const modelTokenHeaders=['Input Token','Output Token','Token总数','Input Token费用','Output Token 费用','Token 总费用','Token 总费用(USD)'];
- const totals=()=>({...metrics(),products:new Set(),usageTypes:new Set(),billEnvironments:new Set(),feeSources:new Set()});
- const dimensionValues=({products:matchedProducts,usageTypes:matchedTypes})=>[
+ const totals=()=>({...metrics(),products:new Set(),packageSources:new Set(),billEnvironments:new Set(),feeSources:new Set()});
+ const dimensionValues=({products:matchedProducts,packageSources:matchedSources})=>[
   products.filter(product=>matchedProducts.has(product)),
-  usageTypes.filter(type=>matchedTypes.has(type))
+  packageSources.filter(type=>matchedSources.has(type))
  ];
  const listedFeeSources=group=>feeSources.filter(source=>group.feeSources.has(source));
  const listedBillEnvironments=group=>billEnvironments.filter(value=>group.billEnvironments.has(value));
@@ -345,7 +377,7 @@ const CostPages=(()=>{
   return rows.filter(row=>
    (!selection.model||row.model===selection.model)&&
    (!selection.products.length||selection.products.includes(row.product))&&
-   (!selection.usageTypes.length||selection.usageTypes.includes(row.usageType))&&
+   (!selection.packageSources.length||selection.packageSources.includes(row.packageSource))&&
    (!selection.billEnvironments.length||selection.billEnvironments.includes(row.billEnvironment))&&
    (!selection.feeSources.length||selection.feeSources.includes(row.feeSource))&&
    (!selection.start||row.date>=selection.start)&&
@@ -368,16 +400,16 @@ const CostPages=(()=>{
   const groups=new Map();
   for(const row of rows){
    const date=periodFor(row.date,dimension);
-   const {product,usageType,billEnvironment='',feeSource}=row;
+   const {product,packageSource,billEnvironment='',feeSource}=row;
    const model=byModel?row.model:'';
-   const key=JSON.stringify([date,model,product,usageType,billEnvironment,feeSource]);
-   if(!groups.has(key))groups.set(key,{date,model,product,usageType,billEnvironment,feeSource,...metrics()});
+   const key=JSON.stringify([date,model,product,packageSource,billEnvironment,feeSource]);
+   if(!groups.has(key))groups.set(key,{date,model,product,packageSource,billEnvironment,feeSource,...metrics()});
    addMetrics(groups.get(key),row);
   }
   return [...groups.values()].sort((a,b)=>
    b.date.localeCompare(a.date)||a.model.localeCompare(b.model,'zh-CN')||
    products.indexOf(a.product)-products.indexOf(b.product)||
-   usageTypes.indexOf(a.usageType)-usageTypes.indexOf(b.usageType)||
+   packageSources.indexOf(a.packageSource)-packageSources.indexOf(b.packageSource)||
    billEnvironments.indexOf(a.billEnvironment)-billEnvironments.indexOf(b.billEnvironment)||
    feeSources.indexOf(a.feeSource)-feeSources.indexOf(b.feeSource)
   );
@@ -394,10 +426,6 @@ const CostPages=(()=>{
   const moneyOptions={style:'currency',currencyDisplay:'narrowSymbol',minimumFractionDigits:2,maximumFractionDigits:8};
   const money=new Intl.NumberFormat('en-US',{...moneyOptions,currency});
   const usd=new Intl.NumberFormat('en-US',{...moneyOptions,currency:'USD'});
-  const filteredUsd=groups.reduce((total,group)=>total+group.usdUnits,0);
-  const totalUsdText=usd.format(filteredUsd/costAmountScale);
-  const totalOutput=$('#cost-filtered-total-usd');
-  if(totalOutput.value!==totalUsdText)totalOutput.value=totalUsdText;
   const countCell=value=>`<td class="money">${value==null?'—':tokenCountFormat.format(value)}</td>`;
   const moneyCell=(value,formatter=money)=>`<td class="money">${value==null?'—':formatter.format(value/costAmountScale)}</td>`;
   const changeCell=group=>{
@@ -410,14 +438,14 @@ const CostPages=(()=>{
    return `<td class="money">${change<0?'-':''}${percent}%${direction}</td>`;
   };
   const summaryCells=group=>countCell(group.tokenTotal)+moneyCell(group.tokenUnits)+moneyCell(group.webSearchUnits)+moneyCell(group.retrievalUnits)+
-   moneyCell(group.amountUnits)+moneyCell(group.usdUnits,usd)+changeCell(group);
+   moneyCell(group.amountUnits)+changeCell(group);
   const detailCells=total=>[...tokenBreakdown(total),total.tokenTotal].map(countCell).join('')+
    tokenFeeBreakdown(total).map(value=>moneyCell(value)).join('')+moneyCell(total.tokenUnits)+moneyCell(total.tokenUsdUnits,usd);
   const dimensions=group=>{
-   const [names,types]=dimensionValues(group);
+   const [names,sources]=dimensionValues(group);
    const environments=listedBillEnvironments(group);
    return `<td class="cost-dimension"><span class="cost-ellipsis-text" tabindex="0">${escape(names.join(', ')||'—')}</span></td>
-    <td class="cost-dimension">${types.map(value=>`<span>${escape(value)}</span>`).join(', <wbr>')||'—'}</td>
+    <td class="cost-dimension">${sources.map(value=>`<span>${escape(value)}</span>`).join(', <wbr>')||'—'}</td>
     <td class="cost-bill-environment">${environments.join(', ')||'—'}</td>
     <td class="cost-fee-source"><span class="cost-ellipsis-text" tabindex="0">${escape(listedFeeSources(group).join(', ')||'—')}</span></td>`;
   };
@@ -429,11 +457,11 @@ const CostPages=(()=>{
    const summaryRow=`<tr class="cost-summary-row"><td class="cost-expand-cell">${toggle}</td><th scope="row">${group.date}</th>${dimensions(group)}${summaryCells(group)}</tr>`;
    if(!models.length)return summaryRow;
    return `${summaryRow}
-   <tr id="${rowId}" class="cost-expanded-row" ${open?'':'hidden'}><td colspan="13"><table class="cost-model-table" aria-label="${group.date} 模型费用明细">
+   <tr id="${rowId}" class="cost-expanded-row" ${open?'':'hidden'}><td colspan="12"><table class="cost-model-table" aria-label="${group.date} 模型费用明细">
     <thead><tr><th scope="col">模型名称</th>${modelTokenHeaders.map(heading=>`<th scope="col" class="money">${heading}</th>`).join('')}</tr></thead>
     <tbody>${models.map(([name,total])=>`<tr><th scope="row">${escape(name)}</th>${detailCells(total)}</tr>`).join('')}</tbody>
    </table></td></tr>`;
-  }).join('')||'<tr><td colspan="13" class="cost-empty">暂无符合条件的成本数据</td></tr>';
+  }).join('')||'<tr><td colspan="12" class="cost-empty">暂无符合条件的成本数据</td></tr>';
  }
  function hideTextTooltip(){
   if(!tooltipSource)return;
@@ -477,7 +505,7 @@ const CostPages=(()=>{
   event.preventDefault();
   const values=new FormData(search);
   filters={model:values.get('model'),start:values.get('start'),end:values.get('end'),
-   products:values.getAll('product'),usageTypes:values.getAll('usageType'),billEnvironments:values.getAll('billEnvironment'),
+   products:values.getAll('product'),packageSources:values.getAll('packageSource'),billEnvironments:values.getAll('billEnvironment'),
    feeSources:values.getAll('feeSource').filter(value=>value!==allFeeSources)};
   resetSummary();
   renderSummary();
@@ -554,6 +582,11 @@ const CostPages=(()=>{
   $('#cost-export-month-range').hidden=!month;
   exportError.textContent='';
  }
+ function costReportDescription(site){
+  const zone=sites[site].timezone==='UTC'?'UTC/GMT':sites[site].timezone;
+  const demoNote=site==='英区'?'英区原型的示例账单复制自美区，实际导入账单按所属站点统计。':'';
+  return `按当前站点（${site}）、时区（${zone}）和筛选条件导出全部分页。「汇总数据」按产品名称、套餐来源、环境和费用类型拆行。「${modelTokenSheet}」只包含费用类型为「${modelTokenCost}」的模型明细。${demoNote}`;
+ }
  $('#cost-export-open').onclick=()=>{
   showCostExports(false);
   exportForm.reset();
@@ -562,8 +595,7 @@ const CostPages=(()=>{
   exportForm.elements.dayEnd.value=filters.end;
   exportForm.elements.monthStart.value=filters.start.slice(0,7);
   exportForm.elements.monthEnd.value=filters.end.slice(0,7);
-  const zone=siteZone()==='UTC'?'UTC/GMT':siteZone();
-  $('#cost-export-scope').textContent=`按当前站点（${state.site}）、时区（${zone}）和筛选条件导出全部分页。「汇总数据」按费用类型拆行，「${modelTokenSheet}」只包含费用类型为「${modelTokenCost}」的模型明细。生成后可在「导出记录」下载 Excel。`;
+  $('#cost-export-scope').textContent=costReportDescription(state.site)+'生成后可在「导出记录」下载 Excel。';
   syncExportRange();
   exportDialog.showModal();
  };
@@ -593,24 +625,24 @@ const CostPages=(()=>{
    await new Promise(resolve=>setTimeout(resolve,900));
    const matched=matchingRows(rows,selection);
    if(!matched.length)throw Error('所选范围内暂无可导出的成本数据');
-   const dimensions=['产品名称','使用类型','环境'];
+   const dimensions=['产品名称','套餐来源','环境'];
    const amount=units=>units==null?'':units/costAmountScale;
    const summaries=exportGroupsFor(matched,dimension).map(group=>{
-    const {date,product,usageType,billEnvironment,feeSource,amountUnits,usdUnits,tokenUnits,webSearchUnits,retrievalUnits}=group;
-    return [date,product,usageType,billEnvironment,feeSource??'',group.tokenTotal??'',
-     amount(tokenUnits),amount(webSearchUnits),amount(retrievalUnits),amount(amountUnits),amount(usdUnits)];
+    const {date,product,packageSource,billEnvironment,feeSource,amountUnits,tokenUnits,webSearchUnits,retrievalUnits}=group;
+    return [date,product,packageSource,billEnvironment,feeSource??'',group.tokenTotal??'',
+     amount(tokenUnits),amount(webSearchUnits),amount(retrievalUnits),amount(amountUnits)];
    });
    const modelRows=matched.filter(row=>row.feeSource===modelTokenCost);
    const details=exportGroupsFor(modelRows,dimension,true).map(detail=>[
-    detail.date,detail.model,detail.product,detail.usageType,detail.billEnvironment,
+    detail.date,detail.model,detail.product,detail.packageSource,detail.billEnvironment,
     ...[...tokenBreakdown(detail),detail.tokenTotal].map(value=>value??''),
     ...tokenFeeBreakdown(detail).map(amount),
     amount(detail.tokenUnits),amount(detail.tokenUsdUnits)
    ]);
    job.blob=costExportWorkbook([
-    {name:'汇总数据',rows:[['统计时间',...dimensions,'费用类型','Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额','费用总金额(USD)'],...summaries]},
+    {name:'汇总数据',rows:[['统计时间',...dimensions,'费用类型','Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额'],...summaries]},
     {name:modelTokenSheet,rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
-   ],currency);
+   ],currency,`统计维度：${monthly?'月维度':'日维度'}，范围：${start} 至 ${end}。${costReportDescription(site)}`);
    await saveExportJob(job,exportDatabase);
    if(location.hash==='#cost-details'&&state.site===site)showExportToast('成本报表已生成，可在导出记录中下载');
   }catch(error){
@@ -867,7 +899,7 @@ const CostPages=(()=>{
     if(!Number.isSafeInteger(actual)||actual<0)throw Error(`第 ${index+2} 行的 Token 用量须为非负整数`);
    }
    return {site,timestamp,model:matchModel(cell(template.model),date,configs),tokens:null,actual,amountUnits,
-    product:'',usageType:'',billEnvironment:''};
+    product:'',packageSource:'',billEnvironment:''};
   });
  }
  function readAwsUsage(text,name){
@@ -967,7 +999,7 @@ function route(){
  else state.order=null;
  CostPages.route(costDetails,costConfig);
  $('.page-heading').hidden=!bills;$('#list-view').hidden=detail||bills||payment||cost;$('#detail-view').hidden=!detail;$('#bills-view').hidden=!bills;
- const title=costDetails?'成本明细':costConfig?'模型匹配规则':bills?'账单汇总':detail?'分摊明细':'收入明细';
+ const title=costDetails?'成本明细':costConfig?'规则配置':bills?'账单汇总':detail?'分摊明细':'收入明细';
  $('#page-title').textContent=title;$('#page-subtitle').textContent=bills?'订阅业务账单管理':detail?'查看订单对应的收入确认与借贷记录':'查询订阅订单收入，追踪每日与每月的分摊记录';
  $('#breadcrumb').innerHTML='财务中心 <b>›</b> '+(detail?'<a href="#income">收入明细</a> <b>›</b> '+title:title);
  if(payment)$('#breadcrumb').innerHTML='首页 <b>›</b> 支付中心 <b>›</b> 订单管理';
@@ -991,7 +1023,7 @@ function exportZip(files,type='application/zip'){
  const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,central.reduce((sum,p)=>sum+p.length,0),true);e.setUint32(16,offset,true);
  return new Blob([...parts,...central,end],{type});
 }
-function costExportWorkbook(sheets,currency){
+function costExportWorkbook(sheets,currency,description){
  const spreadsheet='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
  const office='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
  const packageRels='http://schemas.openxmlformats.org/package/2006/relationships';
@@ -1016,7 +1048,7 @@ function costExportWorkbook(sheets,currency){
  </styleSheet>`;
  const worksheet=({rows})=>{
   const headings=rows[0];
-  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'使用类型':24,'费用类型':74}[heading]??20));
+  const columnWidths=headings.map(heading=>({'统计时间':16,'模型名称':34,'产品名称':76,'套餐来源':24,'费用类型':74}[heading]??20));
   const rowXml=rows.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{
    const reference=String.fromCharCode(65+j)+(i+1);
    if(typeof value==='number'){
@@ -1030,8 +1062,10 @@ function costExportWorkbook(sheets,currency){
   return `<worksheet xmlns="${spreadsheet}"><cols>${columnWidths.map((width,i)=>`<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`).join('')}</cols><sheetData>${rowXml}</sheetData></worksheet>`;
  };
  return exportZip([
-  part('[Content_Types].xml',`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${contentType('workbook.xml','sheet.main')}${contentType('styles.xml','styles')}${sheetParts.map(({path})=>contentType(path,'worksheet')).join('')}</Types>`),
-  part('_rels/.rels',relationships([relationship('rId1','officeDocument','xl/workbook.xml')])),
+  part('[Content_Types].xml',`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${contentType('workbook.xml','sheet.main')}${contentType('styles.xml','styles')}${sheetParts.map(({path})=>contentType(path,'worksheet')).join('')}</Types>`),
+  part('_rels/.rels',relationships([relationship('rId1','officeDocument','xl/workbook.xml'),
+   `<Relationship Id="rId2" Type="${packageRels}/metadata/core-properties" Target="docProps/core.xml"/>`])),
+  part('docProps/core.xml',`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description>${escapeHtml(description)}</dc:description></cp:coreProperties>`),
   part('xl/workbook.xml',`<workbook xmlns="${spreadsheet}" xmlns:r="${office}"><sheets>${sheetParts.map(({sheet,id})=>`<sheet name="${escapeHtml(sheet.name)}" sheetId="${id}" r:id="rId${id}"/>`).join('')}</sheets></workbook>`),
   part('xl/_rels/workbook.xml.rels',relationships([...sheetParts.map(({id,path})=>relationship('rId'+id,'worksheet',path)),relationship('rIdStyles','styles','styles.xml')])),
   part('xl/styles.xml',styles),
