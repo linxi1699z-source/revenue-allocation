@@ -80,14 +80,48 @@ function initMultiSelect(id,label,options,name='',searchAliases){
  const menuId=id+'-options';
  const attributes=`aria-expanded="false" aria-controls="${menuId}" aria-label="${label}"`;
  const control=searchAliases
-  ?`<div class="multi-select-toggle multi-select-search"><span class="multi-select-tags"></span><input type="text" placeholder="输入国家名称" autocomplete="off" ${attributes}></div>`
+  ?`<div class="multi-select-toggle multi-select-search"><span class="multi-select-tags"></span><input type="text" placeholder="输入国家/地区名称" autocomplete="off" ${attributes}></div>`
   :`<button type="button" class="multi-select-toggle" ${attributes}>请选择</button>`;
  const clearButton=box.closest('#cost-search')
   ?`<button type="button" class="multi-select-clear" aria-label="清空${label}" title="清空${label}" hidden>×</button>`
   :'';
  box.innerHTML=`${control}${clearButton}
-  <div class="multi-select-menu" id="${menuId}">${options.map(value=>`<label class="multi-option"><input type="checkbox" ${name?`name="${name}"`:''} value="${value}">${value}</label>`).join('')}</div>`;
+  <div class="multi-select-menu" id="${menuId}"></div>`;
+ const menu=box.querySelector('.multi-select-menu');
  const trigger=box.querySelector('[aria-expanded]');
+ const empty=document.createElement('p');
+ empty.className='multi-select-empty';
+ empty.setAttribute('role','status');
+ function updateOptions(){
+  const query=trigger.value.trim().toLowerCase();
+  const labels=[...menu.querySelectorAll('.multi-option')];
+  for(const label of labels){
+   const value=label.querySelector('input').value;
+   const aliases=searchAliases[value]??[];
+   label.hidden=![value,...aliases].some(alias=>alias.toLowerCase().includes(query));
+  }
+  empty.hidden=labels.some(label=>!label.hidden);
+  empty.textContent=empty.hidden?'':'未找到匹配的国家/地区';
+ }
+ function setOptions(values,selected=[]){
+  const checkedValues=new Set(selected);
+  menu.replaceChildren(...values.map(value=>{
+   const option=document.createElement('label');
+   option.className='multi-option';
+   const checkbox=document.createElement('input');
+   checkbox.type='checkbox';
+   if(name)checkbox.name=name;
+   checkbox.value=value;
+   checkbox.checked=checkedValues.has(value);
+   option.append(checkbox,value);
+   return option;
+  }));
+  if(searchAliases){
+   menu.append(empty);
+   updateOptions();
+  }
+ }
+ setOptions(options);
  function setOpen(open){
   if(open)closeMultiSelects();
   box.classList.toggle('open',open);
@@ -105,29 +139,13 @@ function initMultiSelect(id,label,options,name='',searchAliases){
  };
  if(!searchAliases){
   trigger.onclick=()=>setOpen(!box.classList.contains('open'));
-  return;
- }
- const menu=box.querySelector('.multi-select-menu');
- const labels=[...menu.querySelectorAll('.multi-option')];
- const empty=document.createElement('p');
- empty.className='multi-select-empty';
- empty.setAttribute('role','status');
- menu.append(empty);
- function updateOptions(){
-  const query=trigger.value.trim().toLowerCase();
-  for(const label of labels){
-   const value=label.querySelector('input').value;
-   const aliases=searchAliases[value]??[];
-   label.hidden=![value,...aliases].some(alias=>alias.toLowerCase().includes(query));
-  }
-  empty.textContent=labels.every(label=>label.hidden)?'未找到匹配国家':'';
-  empty.hidden=!empty.textContent;
+  return setOptions;
  }
  trigger.onfocus=trigger.onclick=()=>{updateOptions();setOpen(true);};
  trigger.oninput=()=>{updateOptions();setOpen(true);};
  box.onfocusout=event=>{if(event.relatedTarget&&!box.contains(event.relatedTarget))setOpen(false);};
  box.onkeydown=event=>{
-  const visible=labels.filter(label=>!label.hidden).map(label=>label.querySelector('input'));
+  const visible=[...menu.querySelectorAll('.multi-option:not([hidden]) input')];
   const current=visible.indexOf(event.target);
   if(event.key==='ArrowDown'||event.key==='ArrowUp'){
    event.preventDefault();
@@ -142,6 +160,7 @@ function initMultiSelect(id,label,options,name='',searchAliases){
    else visible[0]?.click();
   }
  };
+ return setOptions;
 }
 initMultiSelect('user-country','用户国家',FinanceModel.countries);
 initMultiSelect('account-country','应用商店账号国家',FinanceModel.countries);
@@ -197,11 +216,27 @@ const CostPages=(()=>{
  const siteZoneLabel=site=>sites[site].timezone==='UTC'?'UTC/GMT':sites[site].timezone;
  const products=['RingConn Partner+ (Monthly)','RingConn Partner+(Monthly)','RingConn Partner+ (Annual)','RingConn Partner+(Annual)','免费额度'];
  const packageSources=['免费','付费','赠送'];
- const userCountries=['中国',...FinanceModel.countries];
- const countrySearchAliases={
-  中国:['China','CN'],美国:['United States','US','USA'],英国:['United Kingdom','GB','UK'],德国:['Germany','DE'],
-  加拿大:['Canada','CA'],日本:['Japan','JP'],澳大利亚:['Australia','AU'],法国:['France','FR'],新加坡:['Singapore','SG']
- };
+ const countryLabel='用户注册国家/地区';
+ // ISO 3166-1 alpha-2 country and territory codes.
+ const countryCodes=`
+ AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO
+ BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ
+ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP
+ GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG
+ KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML
+ MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE
+ PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL
+ SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM
+ US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW`.trim().split(/\s+/);
+ const chineseRegions=new Intl.DisplayNames('zh-CN',{type:'region'});
+ const englishRegions=new Intl.DisplayNames('en',{type:'region'});
+ const countryName=code=>code==='CN'?'中国大陆':chineseRegions.of(code);
+ const countrySearchAliases=Object.fromEntries(countryCodes.map(code=>[
+  countryName(code),[code,englishRegions.of(code),...(code==='GB'?['UK']:code==='US'?['USA']:[])]
+ ]));
+ const fixedCountry={'中国大陆':countryName('CN'),美区:countryName('US')};
+ const overseasCountries=countryCodes.filter(code=>code!=='CN'&&code!=='US')
+  .map(countryName).sort((a,b)=>a.localeCompare(b,'zh-CN'));
  const legacyPackageSources={'免费使用':'免费','免费试用':'免费','付费使用':'付费'};
  const billEnvironments=['测试','生产'];
  const modelTokenCost='Token 费用';
@@ -212,10 +247,11 @@ const CostPages=(()=>{
  const sampleFeeSources=[modelTokenCost,modelTokenCost,modelTokenCost,webSearchSource,retrievalSource,retrievalSource];
  const costAmountScale=100000000;
  initMultiSelect('cost-products','产品名称',products,'product');
- initMultiSelect('cost-user-countries','用户国家',userCountries,'userCountry',countrySearchAliases);
+ const setCountryOptions=initMultiSelect('cost-user-countries',countryLabel,[],'userCountry',countrySearchAliases);
  initMultiSelect('cost-package-sources','套餐来源',packageSources,'packageSource');
  initMultiSelect('cost-bill-environments','环境',billEnvironments,'billEnvironment');
  initMultiSelect('cost-fee-sources','费用类型',feeSources,'feeSource');
+ const setModelOptions=initMultiSelect('cost-models','模型名称',[],'model');
  const samples=[
   ['Qwen Plus','国内',['qwen-plus','qwen_plus']],
   ['Qwen Turbo','国内',['qwen-turbo','qwen_turbo']],
@@ -248,7 +284,6 @@ const CostPages=(()=>{
  let imports=Array.isArray(savedImports)?{bills:savedImports,awsUsage:[]}:savedImports;
  const demoBills=['中国大陆','美区'].flatMap((site,siteIndex)=>{
   const models=seed.filter(config=>config.sites.includes(site));
-  const sampleCountries=site==='中国大陆'?['中国','日本','新加坡']:FinanceModel.countries;
   const days=[...Array.from({length:18},(_,i)=>Date.UTC(2026,10,24-i, i%2?3:17)),
    ...Array.from({length:11},(_,i)=>Date.UTC(2026,9-i,20,16))];
   return days.flatMap((timestamp,day)=>models.map((model,index)=>{
@@ -257,7 +292,6 @@ const CostPages=(()=>{
    const rawName=site==='中国大陆'?alias+'-2026':'us.'+(index<3?'anthropic.':'amazon.')+alias+'-v1:0';
    const tokens=187350+(day*27839+index*42137+siteIndex*60259)%765000;
    const product=products[(day+index+siteIndex)%products.length];
-   const userCountry=sampleCountries[(day+index)%sampleCountries.length];
    const packageSource=product==='免费额度'?'免费':(day+index+siteIndex)%4===0?'赠送':'付费';
    const billEnvironment=billEnvironments[(day+index+siteIndex)%3===0?0:1];
    const feeSource=sampleFeeSources[(day+index+siteIndex)%sampleFeeSources.length];
@@ -268,10 +302,13 @@ const CostPages=(()=>{
    const breakdown=feeSource===modelTokenCost
     ?{inputTokens,outputTokens:tokens-inputTokens,inputUnits,outputUnits:amountUnits-inputUnits}
     :{};
-   return {site,timestamp,rawName,product,userCountry,packageSource,billEnvironment,feeSource,amountUnits,...breakdown};
+   return {site,timestamp,rawName,product,packageSource,billEnvironment,feeSource,amountUnits,...breakdown};
   }));
  });
- const records=[...demoBills,...demoBills.filter(bill=>bill.site==='美区').map(bill=>({...bill,site:'英区'}))];
+ const ukSampleCountries=['GB','DE','CA','JP','AU','FR','SG','KR','HK','TW','NZ','CH'].map(countryName);
+ const records=[...demoBills,...demoBills.filter(bill=>bill.site==='美区').map((bill,index)=>({
+  ...bill,site:'英区',userCountry:ukSampleCountries[index%ukSampleCountries.length]
+ }))];
  const search=$('#cost-search'),form=$('#cost-config-form'),dialog=$('#cost-config-dialog');
  const deleteDialog=$('#cost-delete-dialog'),ruleList=$('#cost-rule-list');
  const summaryBody=$('#cost-summary-body'),configBody=$('#cost-config-body');
@@ -291,7 +328,7 @@ const CostPages=(()=>{
   search.elements.end.value=end;
   return {start,end};
  }
- let filters={model:'',...setRecentDateRange(),products:[],userCountries:[],packageSources:[],billEnvironments:[],feeSources:[]};
+ let filters={models:[],...setRecentDateRange(),products:[],userCountries:[],packageSources:[],billEnvironments:[],feeSources:[]};
  const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
  const normalize=value=>value.trim().toLowerCase();
  const today=()=>FinanceModel.dateInZone(Date.now(),'Asia/Shanghai');
@@ -356,16 +393,15 @@ const CostPages=(()=>{
    const packageSource=record.packageSource??legacyPackageSources[record.usageType]??'';
    const {inputTokens,outputTokens}=record;
    const tokenTotal=inputTokens!=null&&outputTokens!=null?inputTokens+outputTokens:record.tokens??record.actual??null;
-   return {...record,model,date,feeSource,packageSource,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
+   const userCountry=fixedCountry[site]??(overseasCountries.includes(record.userCountry)?record.userCountry:'');
+   return {...record,model,date,feeSource,packageSource,userCountry,amountUnits,tokenTotal,usdUnits:usdAmount(amountUnits,currency,date)};
   });
  }
- function syncModels(rows){
+ function syncModels(rows,clearSelection){
   const names=[...new Set(rows.map(row=>row.model).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
-  const select=search.elements.model;
-  const selected=select.value;
-  select.replaceChildren(new Option('全部模型',''),...names.map(name=>new Option(name,name)));
-  select.value=names.includes(selected)?selected:'';
-  if(!names.includes(filters.model))filters.model='';
+  const selected=clearSelection?[]:new FormData(search).getAll('model');
+  setModelOptions(names,selected);
+  filters.models=filters.models.filter(name=>names.includes(name));
  }
  function addMetrics(target,source){
   if(source.tokenTotal!=null){
@@ -407,11 +443,14 @@ const CostPages=(()=>{
  const tokenCountFormat=new Intl.NumberFormat('en-US');
  const modelTokenHeaders=['Input Token','Output Token','Token总数','Input Token费用','Output Token 费用','Token 总费用'];
  const costTotalHeaders=['Token总数','Token费用','Web Search费用','知识库检索费用','费用总金额'];
- const groupingFields={package:{field:'packageSource',label:'套餐来源'},country:{field:'userCountry',label:'用户国家'}};
+ const groupingFields={
+  package:{field:'packageSource',label:'套餐来源',sheetName:'套餐来源费用'},
+  country:{field:'userCountry',label:countryLabel,sheetName:'用户注册国家地区费用'}
+ };
  const tokenCounts=total=>[...tokenBreakdown(total),total.tokenTotal];
  const tokenCosts=total=>[...tokenFeeBreakdown(total),total.tokenUnits];
  const costAmounts=total=>[total.tokenUnits,total.webSearchUnits,total.retrievalUnits,total.amountUnits];
- const groupLabel=(key,dimension)=>key||(dimension==='country'?'未知国家':'—');
+ const groupLabel=(key,dimension)=>key||(dimension==='country'?'未知国家/地区':'—');
  const nameOrder=(a,b)=>a.localeCompare(b,'zh-CN');
  const dateOrder=(a,b)=>b.localeCompare(a);
  const hasTokens=row=>(row.tokenTotal??0)>0;
@@ -430,7 +469,7 @@ const CostPages=(()=>{
  }
  function matchingRows(rows,selection){
   return rows.filter(row=>
-   (!selection.model||row.model===selection.model)&&
+   (!selection.models.length||selection.models.includes(row.model))&&
    (!selection.products.length||selection.products.includes(row.product))&&
    (!selection.userCountries.length||selection.userCountries.includes(row.userCountry))&&
    (!selection.packageSources.length||selection.packageSources.includes(row.packageSource))&&
@@ -556,7 +595,7 @@ const CostPages=(()=>{
  search.onsubmit=event=>{
   event.preventDefault();
   const values=new FormData(search);
-  filters={model:values.get('model'),start:values.get('start'),end:values.get('end'),
+  filters={models:values.getAll('model'),start:values.get('start'),end:values.get('end'),
    products:values.getAll('product'),userCountries:values.getAll('userCountry'),packageSources:values.getAll('packageSource'),
    billEnvironments:values.getAll('billEnvironment'),
    feeSources:values.getAll('feeSource')};
@@ -652,7 +691,7 @@ const CostPages=(()=>{
  }
  function costReportDescription(site,dimension){
   const zone=siteZoneLabel(site);
-  const demoNote=site==='英区'?'英区原型的示例账单复制自美区，实际导入账单按所属站点统计。':'';
+  const demoNote=site==='英区'?'英区示例账单沿用美区的费用数据，注册国家/地区按英区范围生成。实际导入账单按所属站点统计。':'';
   const grouping=groupingFields[dimension];
   const scope=grouping
    ?`每个${grouping.label}导出一行汇总数据，包含 Token 总数和各项费用。`
@@ -679,7 +718,7 @@ const CostPages=(()=>{
   if(grouping){
    const rows=groupsFor(matched,dimension)
     .map(group=>[groupLabel(group.key,dimension),group.tokenTotal??'',...costAmounts(group).map(amount)]);
-   return [{name:grouping.label+'费用',rows:[[grouping.label,...costTotalHeaders],...rows]}];
+   return [{name:grouping.sheetName,rows:[[grouping.label,...costTotalHeaders],...rows]}];
   }
   if(dimension==='model'){
    const rows=modelGroupsFor(matched).map(group=>[group.key,...tokenValues(group)]);
@@ -1058,10 +1097,19 @@ const CostPages=(()=>{
    importProgress.textContent='';
   }
  };
- function refreshSummary(){
+ let countryOptionsSite;
+ function refreshSummary(clearModelSelection=false){
   $('#cost-time-label').textContent=`统计时间(${siteZoneLabel(state.site)})`;
+  if(countryOptionsSite!==state.site){
+   const countries=fixedCountry[state.site]?[fixedCountry[state.site]]:overseasCountries;
+   filters.userCountries=filters.userCountries.filter(country=>countries.includes(country));
+   closeMultiSelects();
+   $('#cost-user-countries input[type="text"]').value='';
+   setCountryOptions(countries,filters.userCountries);
+   countryOptionsSite=state.site;
+  }
   const rows=mappedRecords();
-  syncModels(rows);
+  syncModels(rows,clearModelSelection);
   renderSummary(rows);
  }
  return {
@@ -1077,10 +1125,9 @@ const CostPages=(()=>{
   changeSite(){
    zoneSelect.value=siteZone();
    showCostExports(false);
-   search.elements.model.value='';
-   filters.model='';
+   filters.models=[];
    resetSummary();
-   refreshSummary();
+   refreshSummary(true);
   },
   zone:siteZone
  };

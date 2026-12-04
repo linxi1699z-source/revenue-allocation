@@ -26,7 +26,7 @@
       const button=box.querySelector('.multi-select-toggle');if(!button)return;
       const tags=button.querySelector('.multi-select-tags');
       const checked=[...box.querySelectorAll('.multi-select-menu input:checked')];
-      const html=checked.length?checked.map(input=>`<span class="select-design-tag">${escape(input.parentElement.textContent.trim())}<span class="select-design-remove" role="button" tabindex="0" aria-label="移除 ${escape(input.value)}" data-select-remove="${escape(input.value)}">×</span></span>`).join(''):tags?'':'请选择';
+      const html=checked.length?checked.map(input=>`<span class="select-design-tag">${escape(input.parentElement.textContent.trim())}<span class="select-design-remove" role="button" tabindex="0" aria-label="移除 ${escape(input.value)}" data-select-remove="${escape(input.value)}">×</span></span>`).join(''):tags?'':escape(box.dataset.placeholder??'请选择');
       const target=tags??button;
       if(target.innerHTML!==html)target.innerHTML=html;
       const clear=box.querySelector('.multi-select-clear');
