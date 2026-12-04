@@ -454,13 +454,8 @@ const CostPages=(()=>{
  const nameOrder=(a,b)=>a.localeCompare(b,'zh-CN');
  const dateOrder=(a,b)=>b.localeCompare(a);
  const hasTokens=row=>(row.tokenTotal??0)>0;
- const isModelUsage=row=>row.feeSource===modelTokenCost||hasTokens(row);
+ const isModelUsage=row=>row.feeSource===modelTokenCost||(row.feeSource==null&&hasTokens(row));
  const periodFor=(date,dimension)=>dimension==='month'?date.slice(0,7):date;
- function offsetDate(date,days){
-  const timestamp=new Date(date+'T00:00:00Z');
-  timestamp.setUTCDate(timestamp.getUTCDate()+days);
-  return timestamp.toISOString().slice(0,10);
- }
  function previousPeriod(period,dimension){
   const date=new Date((dimension==='month'?period+'-01':period)+'T00:00:00Z');
   if(dimension==='month')date.setUTCMonth(date.getUTCMonth()-1);
@@ -524,29 +519,22 @@ const CostPages=(()=>{
  }
  function renderSummary(rows=mappedRecords()){
   const byModel=grain==='model',grouping=groupingFields[grain];
+  const showChange=grain==='day'||grain==='month';
   const matched=matchingRows(rows,filters);
   const groups=groupsFor(matched,grain);
   const textHeader=byModel?'模型名称':grouping?.label??(grain==='month'?'统计月份':'统计日期');
-  const numberHeaders=byModel?modelTokenHeaders:[...costTotalHeaders,'环比%'];
+  const numberHeaders=byModel?modelTokenHeaders:showChange?[...costTotalHeaders,'环比%']:costTotalHeaders;
   const columnCount=2+numberHeaders.length;
-  const changeHint=grouping?'按美元费用计算，与紧邻的前一等长日期范围比较':'按美元费用计算';
   summaryHead.innerHTML='<th scope="col" class="cost-expand-cell" aria-label="展开明细"></th>'+
    `<th scope="col">${textHeader}</th>`+
-   numberHeaders.map(heading=>`<th scope="col" class="money"${heading==='环比%'?` title="${changeHint}"`:''}>${heading}</th>`).join('');
+   numberHeaders.map(heading=>`<th scope="col" class="money"${heading==='环比%'?' title="按美元费用计算"':''}>${heading}</th>`).join('');
   costStatistics.querySelector('table').setAttribute('aria-label',grainLabels[grain]+'成本汇总');
 
   const priorAmounts=new Map();
-  if(!byModel){
+  if(showChange){
    const selection={...filters,start:'',end:''};
-   if(grouping&&matched.length){
-    const dates=matched.map(row=>row.date).sort();
-    const start=filters.start||dates[0],end=filters.end||dates.at(-1);
-    const days=Math.round((Date.parse(end)-Date.parse(start))/86400000)+1;
-    selection.start=offsetDate(start,-days);
-    selection.end=offsetDate(start,-1);
-   }
    for(const row of matchingRows(rows,selection)){
-    const key=grouping?(row[grouping.field]??''):periodFor(row.date,grain);
+    const key=periodFor(row.date,grain);
     priorAmounts.set(key,(priorAmounts.get(key)??0)+row.usdUnits);
    }
   }
@@ -555,7 +543,7 @@ const CostPages=(()=>{
   const countCell=value=>`<td class="money">${value==null?'—':tokenCountFormat.format(value)}</td>`;
   const moneyCell=value=>`<td class="money">${value==null?'—':money.format(value/costAmountScale)}</td>`;
   const changeCell=group=>{
-   const prior=priorAmounts.get(grouping?group.key:previousPeriod(group.key,grain));
+   const prior=priorAmounts.get(previousPeriod(group.key,grain));
    if(prior==null||prior===0)return '<td class="money">--</td>';
    const change=(group.usdUnits-prior)/prior*100;
    const percent=Math.abs(change).toFixed(2);
@@ -563,7 +551,7 @@ const CostPages=(()=>{
     change<0?'<span class="cost-change-down" role="img" aria-label="下降">▼</span>':'';
    return `<td class="money">${change<0?'-':''}${percent}%${direction}</td>`;
   };
-  const costCells=group=>countCell(group.tokenTotal)+costAmounts(group).map(moneyCell).join('')+changeCell(group);
+  const costCells=group=>countCell(group.tokenTotal)+costAmounts(group).map(moneyCell).join('')+(showChange?changeCell(group):'');
   const tokenFeeCells=total=>tokenCosts(total).map(moneyCell).join('');
   const tokenCells=total=>tokenCounts(total).map(countCell).join('')+tokenFeeCells(total);
   const detailLabel=byModel?'日期明细':'模型明细';
@@ -649,7 +637,7 @@ const CostPages=(()=>{
  };
  const exportDatabase='ringconn-cost-export';
  const exportDialog=$('#cost-export-dialog'),exportForm=$('#cost-export-form');
- const exportError=$('#cost-export-error'),exportHistory=$('#cost-export-history');
+ const exportHistory=$('#cost-export-history');
  const exportRecords=$('#cost-export-records'),exportHistoryList=$('#cost-export-history-list');
  let costJobs=[];
  function renderCostExports(){
@@ -681,13 +669,9 @@ const CostPages=(()=>{
   costJobs.push(...saved.filter(job=>!costJobs.some(current=>current.id===job.id)));
   if(!exportHistory.hidden)renderCostExports();
  });
- function syncExportRange(){
+ function updateExportDescription(){
   const dimension=exportForm.elements.grain.value;
-  const month=dimension==='month';
-  $('#cost-export-day-range').hidden=month;
-  $('#cost-export-month-range').hidden=!month;
   $('#cost-export-scope').textContent=costReportDescription(state.site,dimension)+'生成后可在「导出记录」下载 Excel。';
-  exportError.textContent='';
  }
  function costReportDescription(site,dimension){
   const zone=siteZoneLabel(site);
@@ -697,20 +681,16 @@ const CostPages=(()=>{
    ?`每个${grouping.label}导出一行汇总数据，包含 Token 总数和各项费用。`
    :dimension==='model'?'每个模型导出一行汇总数据，包含 Token 数量和费用。'
    :`「汇总数据」按产品名称、套餐来源、环境和费用类型拆行。「${modelTokenSheet}」只包含费用类型为「${modelTokenCost}」的模型明细。`;
-  return `按当前站点（${site}）、时区（${zone}）和已应用的筛选条件导出全部分页。日期取筛选范围与所选导出范围的交集。${scope}${demoNote}`;
+  return `按当前站点（${site}）、时区（${zone}）及页面已应用的筛选条件导出全部分页。${scope}${demoNote}`;
  }
  $('#cost-export-open').onclick=()=>{
   showCostExports(false);
   exportForm.reset();
   exportForm.elements.grain.value=grain;
-  exportForm.elements.dayStart.value=filters.start;
-  exportForm.elements.dayEnd.value=filters.end;
-  exportForm.elements.monthStart.value=filters.start.slice(0,7);
-  exportForm.elements.monthEnd.value=filters.end.slice(0,7);
-  syncExportRange();
+  updateExportDescription();
   exportDialog.showModal();
  };
- exportForm.onchange=syncExportRange;
+ exportForm.onchange=updateExportDescription;
  function costSheets(matched,dimension){
   const amount=units=>units==null?'':units/costAmountScale;
   const tokenValues=total=>[...tokenCounts(total).map(value=>value??''),...tokenCosts(total).map(amount)];
@@ -739,33 +719,15 @@ const CostPages=(()=>{
    {name:modelTokenSheet,rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
   ];
  }
- function costExportSelection(filters,monthly,start,end){
-  const rangeStart=monthly?start+'-01':start;
-  let rangeEnd=end;
-  if(monthly){
-   const lastDay=new Date(end+'-01T00:00:00Z');
-   lastDay.setUTCMonth(lastDay.getUTCMonth()+1,0);
-   rangeEnd=lastDay.toISOString().slice(0,10);
-  }
-  return {
-   ...filters,
-   start:filters.start>rangeStart?filters.start:rangeStart,
-   end:filters.end&&filters.end<rangeEnd?filters.end:rangeEnd
-  };
- }
  exportForm.onsubmit=async event=>{
   event.preventDefault();
-  const {elements}=exportForm,dimension=elements.grain.value;
-  const monthly=dimension==='month',unit=monthly?'月份':'日期';
-  const range=monthly?'month':'day';
-  const start=elements[range+'Start'].value.trim(),end=elements[range+'End'].value.trim();
-  const format=monthly?/^\d{4}-(0[1-9]|1[0-2])$/:/^\d{4}-\d{2}-\d{2}$/;
-  if(!format.test(start)||!format.test(end)){exportError.textContent='请选择有效的'+unit+'范围';return;}
-  if(start>end){exportError.textContent='开始'+unit+'不能晚于结束'+unit;return;}
-  const selection=costExportSelection(filters,monthly,start,end);
-  if(selection.start>selection.end){exportError.textContent='导出范围与当前筛选的统计时间没有重叠';return;}
+  const dimension=exportForm.elements.grain.value;
+  const selection={...filters};
+  const {start,end}=selection;
+  const rangeLabel=start||end?`${start||'不限'} 至 ${end||'不限'}`:'不限日期';
+  const rangeSuffix=start||end?`${start||'不限'}_${end||'不限'}`:'不限日期';
   const site=state.site,currency=sites[site].currency,rows=mappedRecords();
-  const name=`成本明细_${site}_${grainLabels[dimension]}_${selection.start}_${selection.end}.xlsx`;
+  const name=`成本明细_${site}_${grainLabels[dimension]}_${rangeSuffix}.xlsx`;
   const job={id:crypto.randomUUID(),site,name,createdAt:Date.now()};
   costJobs.unshift(job);
   exportDialog.close();
@@ -776,7 +738,7 @@ const CostPages=(()=>{
    const matched=matchingRows(rows,selection);
    const sheets=costSheets(matched,dimension);
    if(!sheets.some(sheet=>sheet.rows.length>1))throw Error('所选维度和范围内暂无可导出的成本数据');
-   job.blob=costExportWorkbook(sheets,currency,`统计维度：${grainLabels[dimension]}，范围：${selection.start} 至 ${selection.end}。${costReportDescription(site,dimension)}`);
+   job.blob=costExportWorkbook(sheets,currency,`统计维度：${grainLabels[dimension]}，统计时间：${rangeLabel}。${costReportDescription(site,dimension)}`);
    await saveExportJob(job,exportDatabase);
    if(location.hash==='#cost-details'&&state.site===site)showExportToast('成本报表已生成，可在导出记录中下载');
   }catch(error){
@@ -1070,14 +1032,24 @@ const CostPages=(()=>{
   if(importBusy)return;
   const site=importSite;
   importError.textContent='';
+  const start=importForm.elements.statisticsStart.value,end=importForm.elements.statisticsEnd.value;
+  if(!start||!end){
+   importError.textContent='请选择开始日期和结束日期';
+   return;
+  }
+  if(end<start){
+   importError.textContent='结束日期必须大于等于开始日期';
+   return;
+  }
+  const statisticsRange={start,end};
   try{
    const files=selectedImportFiles(site);
    setImportBusy(true);
    importProgress.textContent='正在读取账单…';
    const contents=await Promise.all(files.map(file=>file.text()));
-   const bills=readBillRows(contents.at(-1),site);
+   const bills=readBillRows(contents.at(-1),site).map(bill=>({...bill,statisticsRange}));
    const batch=site==='中国大陆'?null:{
-    site,modelUsage:readAwsUsage(contents[0],awsFiles[0][1]),featureUsage:readAwsUsage(contents[1],awsFiles[1][1])
+    site,statisticsRange,modelUsage:readAwsUsage(contents[0],awsFiles[0][1]),featureUsage:readAwsUsage(contents[1],awsFiles[1][1])
    };
    importProgress.textContent='正在匹配模型和收入…';
    await new Promise(resolve=>setTimeout(resolve,450));
