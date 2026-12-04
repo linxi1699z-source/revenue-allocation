@@ -11,6 +11,17 @@ body select:disabled { color:rgba(0,0,0,.25); background-color:rgba(0,0,0,.04); 
 body select[aria-invalid=true],body select.invalid { border-color:#ff4d4f; }
 body .multi-select-toggle { justify-content:flex-start; flex-wrap:wrap; gap:4px; position:relative; padding-right:26px; }
 body .multi-select-toggle:after { content:''; position:absolute; right:12px; top:12px; width:6px; height:6px; border-right:1px solid #bfbfbf; border-bottom:1px solid #bfbfbf; transform:rotate(45deg); margin:0; }
+body .multi-select:has(>.multi-select-clear:not([hidden]))>.multi-select-toggle:after {display:none}
+body .multi-select-clear {
+  position:absolute;right:5px;top:5px;width:24px;height:24px;min-height:24px;
+  padding:0;border:0;border-radius:4px;background:transparent;color:#737373;font-size:16px;line-height:1;
+}
+body .multi-select-clear:hover,body .multi-select-clear:focus-visible {background:#f0f0f0;color:#262626}
+body .multi-select-search {align-items:center;padding-block:1px}
+.multi-select-tags {display:contents}
+.multi-select-search input[type="text"] {flex:1 1 90px;width:auto;height:26px;padding:0;border:0;background:transparent}
+.multi-select-search input[type="text"]:focus {box-shadow:none}
+.multi-select-empty {padding:8px 12px}
 .select-design-tag { display:inline-flex; align-items:center; gap:4px; border-radius:4px; background:rgba(0,0,0,.06); padding:0 5px; font-size:12px; line-height:22px; max-width:100%; }
 .select-design-remove { color:#999; cursor:pointer; padding:0 2px; }
 .select-design-remove:hover { color:#333; }

@@ -24,9 +24,13 @@
     document.querySelectorAll('input[list]').forEach(el=>{el.dataset.designList=el.getAttribute('list');el.removeAttribute('list');el.setAttribute('role','combobox');el.setAttribute('aria-autocomplete','list');});
     document.querySelectorAll('.multi-select').forEach(box=>{
       const button=box.querySelector('.multi-select-toggle');if(!button)return;
+      const tags=button.querySelector('.multi-select-tags');
       const checked=[...box.querySelectorAll('.multi-select-menu input:checked')];
-      const html=checked.length?checked.map(input=>`<span class="select-design-tag">${escape(input.parentElement.textContent.trim())}<span class="select-design-remove" role="button" tabindex="0" aria-label="移除 ${escape(input.value)}" data-select-remove="${escape(input.value)}">×</span></span>`).join(''):'请选择';
-      if(button.innerHTML!==html)button.innerHTML=html;
+      const html=checked.length?checked.map(input=>`<span class="select-design-tag">${escape(input.parentElement.textContent.trim())}<span class="select-design-remove" role="button" tabindex="0" aria-label="移除 ${escape(input.value)}" data-select-remove="${escape(input.value)}">×</span></span>`).join(''):tags?'':'请选择';
+      const target=tags??button;
+      if(target.innerHTML!==html)target.innerHTML=html;
+      const clear=box.querySelector('.multi-select-clear');
+      if(clear)clear.hidden=checked.length===0;
     });
   }
   document.addEventListener('mousedown',e=>{
@@ -41,7 +45,12 @@
   document.addEventListener('keydown',e=>{
     const el=e.target;
     if(el.matches('[data-select-remove]')&&['Enter',' '].includes(e.key)){e.preventDefault();el.click();return;}
-    if(el.closest('.multi-select')&&e.key==='Escape'){el.closest('.multi-select').classList.remove('open');el.closest('.multi-select').querySelector('button').setAttribute('aria-expanded','false');return;}
+    const box=el.closest('.multi-select');
+    if(box?.classList.contains('open')&&e.key==='Escape'){
+      const trigger=box.querySelector('[aria-expanded]');
+      if(el!==trigger)trigger.focus();
+      box.classList.remove('open');trigger.setAttribute('aria-expanded','false');e.preventDefault();return;
+    }
     if(!el.matches('select,input[data-design-list]')||el.disabled)return;
     if(e.key==='Escape'||e.key==='Tab'){close();return;}
     if(['ArrowDown','ArrowUp','Enter',' '].includes(e.key)&&!(el.tagName==='INPUT'&&e.key===' ')){
