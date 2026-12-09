@@ -193,6 +193,10 @@ main.site-switching>section {opacity:.46;transition:opacity .18s ease}
 .cost-dialog {width:min(570px,calc(100vw - 32px));max-height:calc(100vh - 48px);border:0;border-radius:8px;padding:22px 24px;box-shadow:0 16px 48px #17264138;color:#343943}
 .cost-dialog::backdrop {background:#16203055}
 .cost-dialog h2 {font-size:16px}
+.cost-dialog.cost-duplicates-dialog {width:min(940px,calc(100vw - 32px))}
+.cost-duplicates-dialog .table-scroll {margin-top:12px;max-height:55vh}
+.cost-duplicates-dialog thead th {position:sticky;top:0}
+.cost-duplicates-dialog .pagination {padding:12px 0}
 .cost-config-fields {display:grid;gap:16px}
 .cost-config-fields fieldset {margin:0;padding:0;border:0;min-width:0}
 .cost-config-fields legend {padding:0;margin-bottom:8px;color:#606978;font-size:13px}
@@ -217,5 +221,6 @@ main.site-switching>section {opacity:.46;transition:opacity .18s ease}
  padding:10px 16px;border:1px solid #d6e5fc;border-radius:6px;background:#fff;
  box-shadow:0 4px 12px #1b427020;color:#2a5386;font-size:14px;
 }
+#cost-duplicates-toast {inset:20px auto auto 50%;margin:0;pointer-events:none}
 
 .prototype-version {margin-left:7px;padding:2px 5px;border-radius:4px;background:#eef4ff;color:#397acc;font-size:11px;font-weight:600;letter-spacing:0}
