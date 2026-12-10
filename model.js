@@ -144,7 +144,10 @@ const FinanceModel = (() => {
  orders.splice(1,0,...statusSamples);
  // China remains selectable but has no seeded records; preserve every existing
  // scenario by distributing it across the US and UK partitions.
- for(const o of orders)o.site??=sites[1+o.id%2];
+ for(const o of orders){
+  o.site??=sites[1+o.id%2];
+  o.environment=o.id%4===0?'production':'sandbox';
+ }
  function updateAmounts(o,values){
   if(o.provider==='Apple'&&values.reportMatched===false){
    if(!Number.isSafeInteger(values.netIncome))throw Error('请输入有效净利润，请按币种精度输入');
