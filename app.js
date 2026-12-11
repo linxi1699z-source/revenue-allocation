@@ -1,4 +1,9 @@
 const $=s=>document.querySelector(s);
+// A fresh prototype entry always starts from the income list. Hash changes
+// after initialization still open order details from the list as usual.
+if(!location.hash||location.hash.startsWith('#detail/')){
+ history.replaceState(null,'',location.pathname+location.search+'#income');
+}
 const amountText=(n,currency,grouping=true)=>{
  if(n===null||n===undefined)return '待匹配';
  const yen=currency==='JPY',unit=yen?1000:10,places=yen?0:2;
