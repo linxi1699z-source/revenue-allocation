@@ -214,7 +214,8 @@ const CostPages=(()=>{
  );
  const products=['RingConn Partner+ (Monthly)','RingConn Partner+(Monthly)','RingConn Partner+ (Annual)','RingConn Partner+(Annual)','免费额度'];
  const packageSourceLabel='套餐获取方式';
- const packageSources=['免费','付费','赠送'];
+ const unknownPackageSource='未知';
+ const packageSources=['免费','付费','赠送',unknownPackageSource];
  const countryLabel='用户注册国家/地区';
  // ISO 3166-1 alpha-2 country and territory codes.
  const countryCodes=`
@@ -291,7 +292,8 @@ const CostPages=(()=>{
    const rawName=site==='中国大陆'?alias+'-2026':'us.'+(index<3?'anthropic.':'amazon.')+alias+'-v1:0';
    const tokens=187350+(day*27839+index*42137+siteIndex*60259)%765000;
    const product=products[(day+index+siteIndex)%products.length];
-   const packageSource=product==='免费额度'?'免费':(day+index+siteIndex)%4===0?'赠送':'付费';
+   const packageSource=(day+index)%7===0?unknownPackageSource:
+    product==='免费额度'?'免费':(day+index+siteIndex)%4===0?'赠送':'付费';
    const billEnvironment=billEnvironments[(day+index+siteIndex)%3===0?0:1];
    const feeSource=sampleFeeSources[(day+index+siteIndex)%sampleFeeSources.length];
    const isOtherModel=feeSource===otherFeeSource||(feeSource===modelTokenCost&&day%5===0&&index===0);
@@ -397,7 +399,8 @@ const CostPages=(()=>{
    const rawFeeSource=record.feeSource??(matchedModel===otherRule.name?otherFeeSource:modelTokenCost);
    const feeSource=feeSources.includes(rawFeeSource)?rawFeeSource:otherFeeSource;
    const model=feeSource===webSearchSource||feeSource===retrievalSource?(record.feeModel??''):matchedModel;
-   const packageSource=record.packageSource??legacyPackageSources[record.usageType]??'';
+   const recordedPackageSource=record.packageSource?.trim()||legacyPackageSources[record.usageType];
+   const packageSource=packageSources.includes(recordedPackageSource)?recordedPackageSource:unknownPackageSource;
    const {inputTokens,outputTokens}=record;
    const tokenTotal=inputTokens!=null&&outputTokens!=null?inputTokens+outputTokens:record.tokens??record.actual??null;
    const userCountry=site==='中国大陆'?mainlandCountry:(record.userCountry??'');
@@ -1163,7 +1166,6 @@ const CostPages=(()=>{
  let showingMainlandCountries;
  function refreshSummary(clearModelSelection=false){
   $('#cost-time-label').textContent=`统计时间(${costTimezone})`;
-  duplicateOpen.hidden=state.site==='英区';
   const isMainland=state.site==='中国大陆';
   if(showingMainlandCountries!==isMainland){
    const countries=isMainland?[mainlandCountry]:globalCountries;
