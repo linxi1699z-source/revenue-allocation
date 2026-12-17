@@ -238,13 +238,17 @@ const CostPages=(()=>{
  const globalCountries=countryCodes.map(countryName).sort((a,b)=>a.localeCompare(b,'zh-CN'));
  const legacyPackageSources={'免费使用':'免费','免费试用':'免费','付费使用':'付费'};
  const billEnvironments=['测试','生产'];
- const modelTokenCost='Token 费用';
- const modelTokenSheet='模型Token费用';
- const webSearchSource='Web Search费用';
- const retrievalSource='知识库检索费用';
+ const modelFeeSource='模型费用';
+ const modelFeeSheet='模型费用';
+ const agentFeeSource='Agent费用';
+ const knowledgeFeeSource='知识库费用';
  const otherFeeSource='其他';
- const feeSources=[modelTokenCost,webSearchSource,retrievalSource,otherFeeSource];
- const sampleFeeSources=[modelTokenCost,modelTokenCost,modelTokenCost,webSearchSource,retrievalSource,otherFeeSource];
+ const legacyFeeSources=new Map([
+  ['Token 费用',modelFeeSource],['Token费用',modelFeeSource],
+  ['Web Search费用',agentFeeSource],['知识库检索费用',knowledgeFeeSource]
+ ]);
+ const feeSources=[modelFeeSource,agentFeeSource,knowledgeFeeSource];
+ const sampleFeeSources=[modelFeeSource,modelFeeSource,modelFeeSource,agentFeeSource,knowledgeFeeSource,knowledgeFeeSource];
  const costAmountScale=100000000;
  initMultiSelect('cost-products','产品名称',products,'product');
  const setCountryOptions=initMultiSelect('cost-user-countries',countryLabel,[],'userCountry',countrySearchAliases);
@@ -296,12 +300,12 @@ const CostPages=(()=>{
     product==='免费额度'?'免费':(day+index+siteIndex)%4===0?'赠送':'付费';
    const billEnvironment=billEnvironments[(day+index+siteIndex)%3===0?0:1];
    const feeSource=sampleFeeSources[(day+index+siteIndex)%sampleFeeSources.length];
-   const isOtherModel=feeSource===otherFeeSource||(feeSource===modelTokenCost&&day%5===0&&index===0);
+   const isOtherModel=feeSource===modelFeeSource&&day%5===0&&index===0;
    const unitsPerCent=costAmountScale/100;
    const amountUnits=Math.round(tokens*(0.00092+index*0.00031))*unitsPerCent;
    const inputTokens=Math.round(tokens*0.7);
    const inputUnits=Math.round(amountUnits*0.48/unitsPerCent)*unitsPerCent;
-   const breakdown=feeSource===modelTokenCost
+   const breakdown=feeSource===modelFeeSource
     ?{inputTokens,outputTokens:tokens-inputTokens,inputUnits,outputUnits:amountUnits-inputUnits}
     :{};
    return {site,timestamp,rawName,model:isOtherModel?otherRule.name:undefined,product,packageSource,billEnvironment,feeSource,amountUnits,...breakdown};
@@ -396,9 +400,10 @@ const CostPages=(()=>{
    const date=FinanceModel.dateInZone(record.timestamp,costTimezone);
    const matchedModel=record.model??matchModel(record.rawName,configs);
    const amountUnits=record.amountUnits??record.cents*(costAmountScale/100);
-   const rawFeeSource=record.feeSource??(matchedModel===otherRule.name?otherFeeSource:modelTokenCost);
+   const rawFeeSource=legacyFeeSources.get(record.feeSource)??record.feeSource??
+    (matchedModel===otherRule.name?otherFeeSource:modelFeeSource);
    const feeSource=feeSources.includes(rawFeeSource)?rawFeeSource:otherFeeSource;
-   const model=feeSource===webSearchSource||feeSource===retrievalSource?(record.feeModel??''):matchedModel;
+   const model=feeSource===agentFeeSource||feeSource===knowledgeFeeSource?(record.feeModel??''):matchedModel;
    const recordedPackageSource=record.packageSource?.trim()||legacyPackageSources[record.usageType];
    const packageSource=packageSources.includes(recordedPackageSource)?recordedPackageSource:unknownPackageSource;
    const {inputTokens,outputTokens}=record;
@@ -423,12 +428,11 @@ const CostPages=(()=>{
    }else if(source.tokenTotal>0){
     target.tokenSplitMissing=true;
    }
-  }else if(source.feeSource===modelTokenCost){
+  }else if(source.feeSource===modelFeeSource){
    target.tokenSplitMissing=true;
   }
-  target.amountUnits+=source.amountUnits;
   if(source.feeSource!==otherFeeSource)target.usdUnits+=source.usdUnits;
-  if(source.feeSource===modelTokenCost){
+  if(source.feeSource===modelFeeSource){
    target.tokenUnits=(target.tokenUnits??0)+source.amountUnits;
    if(source.inputUnits!=null&&source.outputUnits!=null){
     target.inputUnits=(target.inputUnits??0)+source.inputUnits;
@@ -437,42 +441,38 @@ const CostPages=(()=>{
     target.feeSplitMissing=true;
    }
   }
-  if(source.feeSource===webSearchSource){
-   target.webSearchUnits=(target.webSearchUnits??0)+source.amountUnits;
+  if(source.feeSource===agentFeeSource){
+   target.agentUnits=(target.agentUnits??0)+source.amountUnits;
   }
-  if(source.feeSource===retrievalSource){
-   target.retrievalUnits=(target.retrievalUnits??0)+source.amountUnits;
-  }
-  if(source.feeSource===otherFeeSource){
-   target.otherUnits=(target.otherUnits??0)+source.amountUnits;
+  if(source.feeSource===knowledgeFeeSource){
+   target.knowledgeUnits=(target.knowledgeUnits??0)+source.amountUnits;
   }
  }
  const metrics=()=>({
   tokenTotal:null,inputTokens:null,outputTokens:null,tokenSplitMissing:false,
   inputUnits:null,outputUnits:null,feeSplitMissing:false,tokenUnits:null,
-  amountUnits:0,usdUnits:0,webSearchUnits:null,retrievalUnits:null,otherUnits:null
+  usdUnits:0,agentUnits:null,knowledgeUnits:null
  });
  const tokenBreakdown=total=>total.tokenSplitMissing?[null,null]:[total.inputTokens,total.outputTokens];
  const tokenFeeBreakdown=total=>total.feeSplitMissing?[null,null]:[total.inputUnits,total.outputUnits];
  const tokenCountFormat=new Intl.NumberFormat('en-US');
- const modelTokenHeaders=['Input Token','Output Token','Token总数','Input Token费用','Output Token 费用','Token 总费用'];
- const costTotalHeaders=includeOther=>['Token总数','Token费用','Web Search费用','知识库检索费用',...(includeOther?['其他费用']:[]),'费用总金额'];
+ const modelTokenHeaders=['Input Token','Output Token','Token总数','输入模型费用','输出模型费用','模型总费用'];
+ const costTotalHeaders=['Token总数',modelFeeSource,agentFeeSource,knowledgeFeeSource,'费用总金额'];
  const groupingFields={
   package:{field:'packageSource',label:packageSourceLabel,sheetName:packageSourceLabel+'费用'},
   country:{field:'userCountry',label:countryLabel,sheetName:'用户注册国家地区费用'}
  };
  const tokenCounts=total=>[...tokenBreakdown(total),total.tokenTotal];
  const tokenCosts=total=>[...tokenFeeBreakdown(total),total.tokenUnits];
- function costAmounts(total,includeOther,excludeOtherFromTotal){
-  const amounts=[total.tokenUnits,total.webSearchUnits,total.retrievalUnits];
-  const totalUnits=excludeOtherFromTotal?amounts.reduce((sum,value)=>sum+(value??0),0):total.amountUnits;
-  return [...amounts,...(includeOther?[total.otherUnits]:[]),totalUnits];
+ function costAmounts(total){
+  const amounts=[total.tokenUnits,total.agentUnits,total.knowledgeUnits];
+  return [...amounts,amounts.reduce((sum,value)=>sum+(value??0),0)];
  }
  const groupLabel=(key,dimension)=>key||(dimension==='country'?'未知国家/地区':'—');
  const nameOrder=(a,b)=>a.localeCompare(b,'zh-CN');
  const dateOrder=(a,b)=>b.localeCompare(a);
  const hasTokens=row=>(row.tokenTotal??0)>0;
- const isModelUsage=row=>row.feeSource===modelTokenCost;
+ const isModelUsage=row=>row.feeSource===modelFeeSource;
  const periodFor=(date,dimension)=>dimension==='month'?date.slice(0,7):date;
  function previousPeriod(period,dimension){
   const date=new Date((dimension==='month'?period+'-01':period)+'T00:00:00Z');
@@ -541,7 +541,7 @@ const CostPages=(()=>{
   const matched=matchingRows(rows,filters);
   const groups=groupsFor(matched,grain);
   const textHeader=byModel?'模型名称':grouping?.label??(grain==='month'?'统计月份':'统计日期');
-  const numberHeaders=byModel?modelTokenHeaders:[...costTotalHeaders(showChange),...(showChange?['环比%']:[])];
+  const numberHeaders=byModel?modelTokenHeaders:[...costTotalHeaders,...(showChange?['环比%']:[])];
   const columnCount=2+numberHeaders.length;
   summaryHead.innerHTML='<th scope="col" class="cost-expand-cell" aria-label="展开明细"></th>'+
    `<th scope="col">${textHeader}</th>`+
@@ -570,7 +570,7 @@ const CostPages=(()=>{
     change<0?'<span class="cost-change-down" role="img" aria-label="下降">▼</span>':'';
    return `<td class="money">${change<0?'-':''}${percent}%${direction}</td>`;
   };
-  const costCells=group=>countCell(group.tokenTotal)+costAmounts(group,showChange,showChange).map(moneyCell).join('')+(showChange?changeCell(group):'');
+  const costCells=group=>countCell(group.tokenTotal)+costAmounts(group).map(moneyCell).join('')+(showChange?changeCell(group):'');
   const tokenFeeCells=total=>tokenCosts(total).map(moneyCell).join('');
   const tokenCells=total=>tokenCounts(total).map(countCell).join('')+tokenFeeCells(total);
   const detailLabel=byModel?'日期明细':'模型明细';
@@ -698,7 +698,7 @@ const CostPages=(()=>{
   const scope=grouping
    ?`每个${grouping.label}导出一行汇总数据，包含 Token 总数和各项费用。`
    :dimension==='model'?'每个模型导出一行汇总数据，包含 Token 数量和费用。'
-   :`「汇总数据」按产品名称、${packageSourceLabel}、环境和费用类型拆行。「${modelTokenSheet}」只包含费用类型为「${modelTokenCost}」的模型明细。`;
+   :`「汇总数据」按产品名称、${packageSourceLabel}、环境和费用类型拆行。「${modelFeeSheet}」只包含费用类型为「${modelFeeSource}」的模型明细。`;
   return `按当前站点（${site}）、时区（${costTimezone}）及页面已应用的筛选条件导出全部分页。${scope}${demoNote}`;
  }
  $('#cost-export-open').onclick=()=>{
@@ -712,31 +712,30 @@ const CostPages=(()=>{
  function costSheets(matched,dimension){
   const amount=units=>units==null?'':units/costAmountScale;
   const tokenValues=total=>[...tokenCounts(total).map(value=>value??''),...tokenCosts(total).map(amount)];
-  const includeOther=matched.some(row=>row.feeSource===otherFeeSource);
-  const headers=costTotalHeaders(includeOther);
+  const reportableRows=matched.filter(row=>row.feeSource!==otherFeeSource);
   const grouping=groupingFields[dimension];
   if(grouping){
-   const rows=groupsFor(matched,dimension)
-    .map(group=>[groupLabel(group.key,dimension),group.tokenTotal??'',...costAmounts(group,includeOther,false).map(amount)]);
-   return [{name:grouping.sheetName,rows:[[grouping.label,...headers],...rows]}];
+   const rows=groupsFor(reportableRows,dimension)
+    .map(group=>[groupLabel(group.key,dimension),group.tokenTotal??'',...costAmounts(group).map(amount)]);
+   return [{name:grouping.sheetName,rows:[[grouping.label,...costTotalHeaders],...rows]}];
   }
   if(dimension==='model'){
    const rows=modelGroupsFor(matched).map(group=>[group.key,...tokenValues(group)]);
-   return [{name:modelTokenSheet,rows:[['模型名称',...modelTokenHeaders],...rows]}];
+   return [{name:modelFeeSheet,rows:[['模型名称',...modelTokenHeaders],...rows]}];
   }
   const dimensions=['产品名称',packageSourceLabel,'环境'];
-  const summaries=exportGroupsFor(matched,dimension).map(group=>{
+  const summaries=exportGroupsFor(reportableRows,dimension).map(group=>{
    const {date,product,packageSource,billEnvironment,feeSource}=group;
    return [date,product,packageSource,billEnvironment,feeSource??'',group.tokenTotal??'',
-    ...costAmounts(group,includeOther,true).map(amount)];
+    ...costAmounts(group).map(amount)];
   });
-  const modelRows=matched.filter(row=>row.feeSource===modelTokenCost);
+  const modelRows=matched.filter(row=>row.feeSource===modelFeeSource);
   const details=exportGroupsFor(modelRows,dimension,true).map(detail=>[
    detail.date,detail.model,detail.product,detail.packageSource,detail.billEnvironment,...tokenValues(detail)
   ]);
   return [
-   {name:'汇总数据',rows:[['统计时间',...dimensions,'费用类型',...headers],...summaries]},
-   {name:modelTokenSheet,rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
+   {name:'汇总数据',rows:[['统计时间',...dimensions,'费用类型',...costTotalHeaders],...summaries]},
+   {name:modelFeeSheet,rows:[['统计时间','模型名称',...dimensions,...modelTokenHeaders],...details]}
   ];
  }
  exportForm.onsubmit=async event=>{
