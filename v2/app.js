@@ -202,11 +202,11 @@ $('#pending-dialog').addEventListener('close',()=>{state.pendingOrder=null;});
 $('#pending-dialog').onclick=e=>{if(e.target===$('#pending-dialog')){const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();}};
 const CostPages=(()=>{
  const sites={
-  '中国大陆':{currency:'CNY'},
-  美区:{currency:'USD'},
-  英区:{currency:'USD'}
+  '中国大陆':{currency:'CNY',timezone:'Asia/Shanghai'},
+  美区:{currency:'USD',timezone:'UTC'},
+  英区:{currency:'USD',timezone:'UTC'}
  };
- const costTimezone='Asia/Shanghai';
+ const costTimezone=(site=state.site)=>sites[site].timezone;
  const ruleSites=['中国大陆','英区','美区'];
  const otherRule={id:0,name:'其他',sites:ruleSites,updated:'—',operator:'系统'};
  const sitesForLegacyEnvironment=environments=>ruleSites.filter(site=>
@@ -335,14 +335,16 @@ const CostPages=(()=>{
  let grain='day',editingId=null,deletingId=null,statusTimer;
  const summary={page:1,size:10},configPage={page:1,size:10};
  const expanded=new Set();
+ let defaultDateRange,renderedCostZone=costTimezone();
  function setRecentDateRange(){
-  const end=FinanceModel.dateInZone(Date.now(),costTimezone);
+  const end=FinanceModel.dateInZone(Date.now(),costTimezone());
   const startDate=new Date(end+'T00:00:00Z');
   startDate.setUTCDate(startDate.getUTCDate()-89);
   const start=startDate.toISOString().slice(0,10);
   search.elements.start.value=start;
   search.elements.end.value=end;
-  return {start,end};
+  defaultDateRange={start,end};
+  return defaultDateRange;
  }
  let filters={models:[],...setRecentDateRange(),products:[],userCountries:[],packageSources:[],billEnvironments:[],feeSources:[]};
  const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -397,7 +399,7 @@ const CostPages=(()=>{
  function mappedRecords(){
   const site=state.site,currency=sites[site].currency,configs=rulesFor(site);
   return [...records,...imports.bills].filter(record=>record.site===site).map(reviewedBill).map(record=>{
-   const date=FinanceModel.dateInZone(record.timestamp,costTimezone);
+   const date=FinanceModel.dateInZone(record.timestamp,costTimezone(site));
    const matchedModel=record.model??matchModel(record.rawName,configs);
    const amountUnits=record.amountUnits??record.cents*(costAmountScale/100);
    const rawFeeSource=legacyFeeSources.get(record.feeSource)??record.feeSource??
@@ -699,7 +701,7 @@ const CostPages=(()=>{
    ?`每个${grouping.label}导出一行汇总数据，包含 Token 总数和各项费用。`
    :dimension==='model'?'每个模型导出一行汇总数据，包含 Token 数量和费用。'
    :`「汇总数据」按产品名称、${packageSourceLabel}、环境和费用类型拆行。「${modelFeeSheet}」只包含费用类型为「${modelFeeSource}」的模型明细。`;
-  return `按当前站点（${site}）、时区（${costTimezone}）及页面已应用的筛选条件导出全部分页。${scope}${demoNote}`;
+  return `按当前站点（${site}）、时区（${costTimezone(site)}）及页面已应用的筛选条件导出全部分页。${scope}${demoNote}`;
  }
  $('#cost-export-open').onclick=()=>{
   showCostExports(false);
@@ -1109,7 +1111,7 @@ const CostPages=(()=>{
   renderPagination('cost-duplicates-pages',pending.length,duplicatePage,'page','size',renderDuplicates);
   const offset=(duplicatePage.page-1)*duplicatePage.size;
   duplicateBody.innerHTML=pending.slice(offset,offset+duplicatePage.size).map(bill=>`<tr>
-   <td>${FinanceModel.dateInZone(bill.timestamp,costTimezone)}</td>
+   <td>${FinanceModel.dateInZone(bill.timestamp,costTimezone(site))}</td>
    <th scope="row">${escape(bill.model??matchModel(bill.rawName,configs))}</th>
    <td>${escape(bill.feeSource)}</td>
    <td class="money">${money.format(bill.amountUnits/costAmountScale)}</td>
@@ -1164,7 +1166,17 @@ const CostPages=(()=>{
  };
  let showingMainlandCountries;
  function refreshSummary(clearModelSelection=false){
-  $('#cost-time-label').textContent=`统计时间(${costTimezone})`;
+  const zone=costTimezone();
+  zoneSelect.value=zone;
+  $('#cost-time-label').textContent=`统计时间(${zone})`;
+  if(renderedCostZone!==zone){
+   const {start,end}=defaultDateRange;
+   if(filters.start===start&&filters.end===end&&search.elements.start.value===start&&search.elements.end.value===end){
+    Object.assign(filters,setRecentDateRange());
+    syncRangeLabels();
+   }
+   renderedCostZone=zone;
+  }
   const isMainland=state.site==='中国大陆';
   if(showingMainlandCountries!==isMainland){
    const countries=isMainland?[mainlandCountry]:globalCountries;
@@ -1182,7 +1194,8 @@ const CostPages=(()=>{
   route(details,config){
    $('#cost-details-view').hidden=!details;
    $('#cost-config-view').hidden=!config;
-   zoneSelect.value=details?costTimezone:state.timezone;
+   zoneSelect.querySelector('option[value="UTC"]').textContent=details?'UTC':'UTC/GMT';
+   if(!details)zoneSelect.value=state.timezone;
    zoneSelect.disabled=details;
    if(details)refreshSummary();
    else showCostExports(false);
@@ -1433,7 +1446,7 @@ function drawRangeCalendar(){
 }
 function closeRangeCalendar(){if($('#range-calendar').matches(':popover-open'))$('#range-calendar').hidePopover();rangeDraft=null;}
 for(const box of document.querySelectorAll('.unified-range'))box.querySelector('button').onclick=()=>{
- closeRangeCalendar();const [start,end]=box.querySelectorAll('input[type=hidden]'),today=FinanceModel.dateInZone(Date.now(),box.dataset.range==='cost'?CostPages.timezone:state.timezone),date=(start.value||today).slice(0,10).split('-').map(Number);
+ closeRangeCalendar();const [start,end]=box.querySelectorAll('input[type=hidden]'),today=FinanceModel.dateInZone(Date.now(),box.dataset.range==='cost'?CostPages.timezone():state.timezone),date=(start.value||today).slice(0,10).split('-').map(Number);
  const firstMonth=box.dataset.range==='export'&&!start.value?date[1]-2:date[1]-1;
  rangeDraft={box,start:start.value.slice(0,10),end:end.value.slice(0,10),year:date[0],month:firstMonth};
  const calendar=$('#range-calendar');(box.closest('dialog')||box.closest('[popover]')||document.body).append(calendar);
